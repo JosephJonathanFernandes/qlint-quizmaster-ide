@@ -55,6 +55,9 @@ flowchart LR
 - **🔀 Reorder & Archive Pull (v1.2):** Shuffle a round (seeded, reproducible), or sort it **Easy → Hard / Hard → Easy** by workability in one click. Archive cards gained **＋ Add to Round**, backed by a pull endpoint that skips answers/texts already in the round.
 - **🏅 Prelims Merit List & Finals Cutoff (v1.2):** Grade a whole written paper (the established `Team: Answer` sheets, per question) into a defensible merit list — tie-break ladder total → tiebreaker-question score → correct count — with top-N / minimum-score finals cutoffs, per-question discrimination stats (brutal <20% / gift >90% pass rates), and one-click **Merit CSV / Markdown** export.
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
+- **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
+- **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🗄 Archive Analytics (v1.3):** `/api/archive/stats` + header chips in the Archive tab: question/unique-answer counts, year span, top categories, and the **most-targeted answers** hall of shame (fresh-angle fuel).
 - **📊 CSE Academic Evaluation Suite:** 5-case empirical benchmark with 1-click **IEEE/ACM LaTeX Table** and **CSV** export.
 
 ---
@@ -80,7 +83,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`34/34` Passing)
+## Automated Tests (`39/39` Passing)
 
 ```powershell
 pytest -v

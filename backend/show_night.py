@@ -327,6 +327,87 @@ class ShowNightEngine:
                 s["pounce_misses"] += 1
         return [by_pos[k] for k in sorted(by_pos)]
 
+    def latest_session_id(self) -> Optional[int]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM show_sessions WHERE status = 'LIVE' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                row = conn.execute("SELECT id FROM show_sessions ORDER BY id DESC LIMIT 1").fetchone()
+        return row[0] if row else None
+
+    def projector_html(self, session_id: int) -> Optional[str]:
+        """Audience-safe standalone standings board: big type, scores only,
+        no host controls, poll-refreshes from the session JSON every 3s."""
+        session = self.get_session(session_id)
+        if session is None:
+            return None
+        import html as _html
+        import json as _json
+
+        title = _html.escape(session["title"])
+        payload = _json.dumps({"session_id": session_id}).replace("<", "\\u003c")
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>{title} — Live Standings</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{ background: radial-gradient(circle at top right, #1e1b4b, #060911 70%); color: #f8fafc; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; padding: 40px 56px; }}
+  h1 {{ font-size: 40px; background: linear-gradient(90deg,#818cf8,#22d3ee); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }}
+  .sub {{ color: #94a3b8; font-size: 16px; margin: 6px 0 28px; }}
+  .row {{ display: flex; align-items: center; justify-content: space-between; padding: 14px 22px; margin-bottom: 10px; border-radius: 16px; background: rgba(15,23,42,.85); border: 1px solid #1e293b; }}
+  .row.leader {{ border-color: #f59e0b; box-shadow: 0 0 24px rgba(245,158,11,.25); }}
+  .rank {{ font-size: 26px; font-weight: 800; color: #fbbf24; width: 72px; }}
+  .team {{ font-size: 28px; font-weight: 700; flex: 1; }}
+  .meta {{ font-size: 14px; color: #94a3b8; margin-right: 24px; }}
+  .score {{ font-size: 40px; font-weight: 800; font-family: ui-monospace, monospace; min-width: 110px; text-align: right; }}
+  .pos {{ color: #6ee7b7; }} .neg {{ color: #fda4af; }}
+  #ticker {{ margin-top: 24px; font-size: 15px; color: #cbd5e1; min-height: 22px; }}
+  .flash {{ animation: pulse 1.2s ease-out; }}
+  @keyframes pulse {{ 0% {{ background: rgba(245,158,11,.45); }} 100% {{ background: rgba(15,23,42,.85); }} }}
+</style>
+</head>
+<body>
+  <h1>{title}</h1>
+  <div class="sub">Live Standings · auto-refreshing · Crucible Show-Night</div>
+  <div id="board"><div class="sub">Waiting for scores…</div></div>
+  <div id="ticker"></div>
+  <script>
+    const SESSION = {payload};
+    let lastEventId = 0, firstLoad = true;
+    function esc(s) {{ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
+    async function refresh() {{
+      try {{
+        const res = await fetch('/api/shownight/sessions/' + SESSION.session_id);
+        const s = await res.json();
+        const board = document.getElementById('board');
+        board.innerHTML = (s.standings || []).map((r, i) => `
+          <div class="row ${{i === 0 ? 'leader' : ''}} ${{!firstLoad && r._flash ? 'flash' : ''}}">
+            <span class="rank">#${{r.rank}}</span>
+            <span class="team">${{esc(r.team_name)}}</span>
+            <span class="meta">${{r.hits}} correct · pounce ${{r.pounce_hits}}/${{r.pounce_attempts}}</span>
+            <span class="score ${{r.score >= 0 ? 'pos' : 'neg'}}">${{r.score}}</span>
+          </div>`).join('') || '<div class="sub">No teams yet.</div>';
+        const events = s.events || [];
+        const latest = events[events.length - 1];
+        if (latest && latest.id !== lastEventId) {{
+          lastEventId = latest.id;
+          if (!firstLoad) {{
+            document.getElementById('ticker').textContent =
+              'Latest: Q' + latest.question_pos + ' · ' + latest.team_name + ' · ' +
+              latest.action.replace('_', ' ') + ' (' + (latest.delta >= 0 ? '+' : '') + latest.delta + ')';
+          }}
+        }}
+        firstLoad = false;
+      }} catch (e) {{ /* keep last board on transient errors */ }}
+    }}
+    refresh(); setInterval(refresh, 3000);
+  </script>
+</body>
+</html>"""
+
     def standings_csv(self, session_id: int) -> Optional[str]:
         session = self.get_session(session_id)
         if session is None:

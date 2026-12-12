@@ -186,6 +186,58 @@ class QuizSetManager:
             conn.commit()
         return {"id": new_id, "set_name": set_name, "position": next_pos}
 
+    def update_question(self, item_id: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Patch a round question in place (typo fixes without delete + re-add)."""
+        allowed = {"question_text", "target_answer", "category", "difficulty_tier", "funda_notes"}
+        fields = {k: payload[k] for k in allowed if k in payload and str(payload[k]).strip()}
+        if not fields:
+            return self._question_by_id(item_id)
+        sets_clause = ", ".join(f"{k} = ?" for k in fields)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                f"UPDATE set_questions SET {sets_clause} WHERE id = ?", (*fields.values(), item_id)
+            )
+            conn.commit()
+        return self._question_by_id(item_id)
+
+    def _question_by_id(self, item_id: int) -> Optional[Dict[str, Any]]:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT * FROM set_questions WHERE id = ?", (item_id,)).fetchone()
+        return dict(row) if row else None
+
+    def rename_round(self, old_name: str, new_name: str) -> Dict[str, Any]:
+        clean_new = (new_name or "").strip()
+        if not clean_new or clean_new == old_name:
+            return {"status": "error", "detail": "New round name must differ from the current name."}
+        with sqlite3.connect(self.db_path) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM quiz_rounds WHERE set_name = ?", (clean_new,)
+            ).fetchone()
+            if exists:
+                return {"status": "error", "detail": f"A round named '{clean_new}' already exists."}
+            conn.execute(
+                "UPDATE quiz_rounds SET set_name = ? WHERE set_name = ?", (clean_new, old_name)
+            )
+            conn.execute(
+                "UPDATE set_questions SET set_name = ? WHERE set_name = ?", (clean_new, old_name)
+            )
+            conn.commit()
+        return {"status": "renamed", "set_name": clean_new, "previous_name": old_name}
+
+    def delete_round(self, set_name: str) -> Dict[str, Any]:
+        """Delete a round and all its questions. Refuses to delete the last round."""
+        with sqlite3.connect(self.db_path) as conn:
+            remaining = conn.execute("SELECT COUNT(*) FROM quiz_rounds").fetchone()[0]
+            if remaining <= 1:
+                return {"status": "error", "detail": "Cannot delete the last remaining round."}
+            cur_q = conn.execute("DELETE FROM set_questions WHERE set_name = ?", (set_name,))
+            cur_r = conn.execute("DELETE FROM quiz_rounds WHERE set_name = ?", (set_name,))
+            conn.commit()
+        if cur_r.rowcount == 0 and cur_q.rowcount == 0:
+            return {"status": "not_found", "set_name": set_name}
+        return {"status": "deleted", "set_name": set_name, "questions_removed": cur_q.rowcount}
+
     def remove_question(self, item_id: int) -> bool:
         with sqlite3.connect(self.db_path) as conn:
             cur = conn.execute("DELETE FROM set_questions WHERE id = ?", (item_id,))

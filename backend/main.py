@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.2.0",
+    version="1.3.0",
 )
 
 app.add_middleware(
@@ -385,6 +385,12 @@ async def grade_prelims_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+@app.get("/api/archive/stats")
+async def archive_stats() -> Dict[str, Any]:
+    """Archive analytics: coverage, year span, and most-targeted entities."""
+    return archive_engine.get_stats()
+
+
 @app.get("/api/archive")
 async def list_archive(q: str = "", category: str = "") -> Dict[str, Any]:
     items = archive_engine.list_questions(search_query=q, category=category)
@@ -539,6 +545,39 @@ async def build_prelims_merit(payload: MeritPaperPayload) -> Dict[str, Any]:
     return merit
 
 
+class SetQuestionPatchPayload(BaseModel):
+    question_text: Optional[str] = None
+    target_answer: Optional[str] = None
+    category: Optional[str] = None
+    difficulty_tier: Optional[str] = None
+    funda_notes: Optional[str] = None
+
+
+@app.patch("/api/sets/questions/{item_id}")
+async def patch_set_question(item_id: int, payload: SetQuestionPatchPayload) -> Dict[str, Any]:
+    """Edit a round question in place (fix a typo without delete + re-add)."""
+    updated = set_manager.update_question(item_id, payload.model_dump(exclude_none=True))
+    if updated is None:
+        return {"status": "not_found", "id": item_id}
+    return {"status": "updated", "item": updated}
+
+
+class RenameRoundPayload(BaseModel):
+    old_name: str
+    new_name: str
+
+
+@app.post("/api/sets/rename")
+async def rename_quiz_round(payload: RenameRoundPayload) -> Dict[str, Any]:
+    return set_manager.rename_round(payload.old_name, payload.new_name)
+
+
+@app.delete("/api/sets/round")
+async def delete_quiz_round(set_name: str = "KQA Open Finals — Round 1") -> Dict[str, Any]:
+    """Delete a round and its questions (refuses to delete the last round)."""
+    return set_manager.delete_round(set_name)
+
+
 @app.get("/api/sets/export/slides", response_class=HTMLResponse)
 async def export_set_slides(set_name: str = "KQA Open Finals — Round 1"):
     html_deck = set_manager.export_standalone_html_deck(set_name=set_name)
@@ -593,6 +632,21 @@ async def create_show_night(payload: ShowNightCreatePayload) -> Dict[str, Any]:
 @app.get("/api/shownight/sessions")
 async def list_show_nights() -> Dict[str, Any]:
     return {"sessions": show_night.list_sessions()}
+
+
+@app.get("/api/shownight/projector", response_class=HTMLResponse)
+async def show_night_projector(session_id: Optional[int] = None):
+    """Audience-safe live standings board for the projector (scores only, auto-refresh).
+
+    Registered BEFORE /sessions/{session_id} so 'projector' is not parsed as an int id.
+    """
+    sid = session_id if session_id is not None else show_night.latest_session_id()
+    if sid is None:
+        return HTMLResponse(content="<h1>No live session yet — open the Host Scoreboard first.</h1>")
+    html_deck = show_night.projector_html(sid)
+    if html_deck is None:
+        return HTMLResponse(content="<h1>Session not found.</h1>", status_code=404)
+    return HTMLResponse(content=html_deck)
 
 
 @app.get("/api/shownight/sessions/{session_id}")

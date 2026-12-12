@@ -389,6 +389,36 @@ class QuizArchiveEngine:
             items.append(item)
         return items
 
+    def get_stats(self) -> Dict[str, Any]:
+        """Archive-level analytics: coverage by category/tournament and the
+        most-repeated target entities (the overused-answer hall of shame)."""
+        items = self.list_questions()
+        by_category: Dict[str, int] = {}
+        by_tournament: Dict[str, int] = {}
+        by_answer: Dict[str, int] = {}
+        years = []
+        for it in items:
+            by_category[it["category"]] = by_category.get(it["category"], 0) + 1
+            by_tournament[it["tournament"]] = by_tournament.get(it["tournament"], 0) + 1
+            key = (it["target_answer"] or "").strip()
+            if key:
+                by_answer[key] = by_answer.get(key, 0) + 1
+            if isinstance(it.get("year"), int):
+                years.append(it["year"])
+        top_answers = [
+            {"target_answer": a, "count": c}
+            for a, c in sorted(by_answer.items(), key=lambda kv: (-kv[1], kv[0].lower()))[:10]
+        ]
+        return {
+            "total_questions": len(items),
+            "unique_answers": len(by_answer),
+            "categories": dict(sorted(by_category.items(), key=lambda kv: -kv[1])),
+            "tournaments": dict(sorted(by_tournament.items(), key=lambda kv: -kv[1])),
+            "year_min": min(years) if years else None,
+            "year_max": max(years) if years else None,
+            "most_targeted_answers": top_answers,
+        }
+
     def add_question(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         q_id = payload.get("id") or f"USR-2026-{int(math.fabs(hash(payload.get('question_excerpt', ''))) % 900 + 100)}"
         item = {

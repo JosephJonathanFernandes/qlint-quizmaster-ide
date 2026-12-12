@@ -753,6 +753,8 @@
               <option value="hard_to_easy">📉 Hard → Easy</option>
             </select>
             <button onclick="reorderCurrentRound(document.getElementById('round-reorder-strategy').value)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-indigo-300 border border-slate-700 transition">Apply Order</button>
+            <button onclick="renameCurrentRound()" title="Rename the active round" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 border border-slate-700 transition">✏️ Rename</button>
+            <button onclick="deleteCurrentRound()" title="Delete the active round and its questions" class="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-[11px] font-semibold text-rose-300 border border-rose-700/50 transition">🗑 Delete Round</button>
           </div>
           <div class="flex items-center gap-2">
             <input id="new-round-name-input" type="text" placeholder="New round name (e.g. Written Prelims Set A)..." class="w-56 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" />
@@ -866,6 +868,7 @@
           </div>
         </div>
 
+        <div id="archive-stats-container"></div>
         <div id="archive-table-container" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </div>
     </section>

@@ -1496,6 +1496,7 @@ function loadConnectIntoLinter(questionText, targetAnswer) {
 // TAB 4: ANGLE ARCHIVE EXPLORER
 // ============================================================================
 async function loadArchiveList() {
+  loadArchiveStats();
   const q = (document.getElementById("archive-search-input")?.value || "").trim();
   try {
     const res = await fetch(`/api/archive?q=${encodeURIComponent(q)}`);
@@ -1807,6 +1808,90 @@ function renderRoundIntegrityHtml(data) {
   return warnings + chips;
 }
 
+async function editSetQuestion(itemId, currentText, currentAnswer, currentCategory) {
+  const question_text = window.prompt("Edit question text:", currentText);
+  if (question_text === null) return;
+  const target_answer = window.prompt("Edit target answer:", currentAnswer);
+  if (target_answer === null) return;
+  const category = window.prompt("Edit category:", currentCategory);
+  if (category === null) return;
+  if (!question_text.trim() || !target_answer.trim()) {
+    showToast("Question and answer cannot be blank.", "warning");
+    return;
+  }
+  const res = await fetch(`/api/sets/questions/${itemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question_text: question_text.trim(),
+      target_answer: target_answer.trim(),
+      category: category.trim() || "General",
+    }),
+  });
+  const data = await res.json();
+  if (data.status === "updated") {
+    showToast("Question updated — spoiler & integrity scans re-run.", "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Edit failed.", "error");
+  }
+}
+
+async function renameCurrentRound() {
+  const newName = window.prompt("Rename this round to:", CURRENT_ROUND_NAME);
+  if (!newName || !newName.trim() || newName.trim() === CURRENT_ROUND_NAME) return;
+  const res = await fetch("/api/sets/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ old_name: CURRENT_ROUND_NAME, new_name: newName.trim() }),
+  });
+  const data = await res.json();
+  if (data.status === "renamed") {
+    CURRENT_ROUND_NAME = data.set_name;
+    showToast(`Round renamed to "${data.set_name}".`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Rename failed.", "error");
+  }
+}
+
+async function deleteCurrentRound() {
+  if (!window.confirm(`Delete round "${CURRENT_ROUND_NAME}" and all its questions? This cannot be undone.`)) return;
+  const res = await fetch(`/api/sets/round?set_name=${encodeURIComponent(CURRENT_ROUND_NAME)}`, {
+    method: "DELETE",
+  });
+  const data = await res.json();
+  if (data.status === "deleted") {
+    const listRes = await fetch("/api/sets/list");
+    const sets = (await listRes.json()).sets || [];
+    CURRENT_ROUND_NAME = sets[0]?.set_name || "KQA Open Finals — Round 1";
+    showToast(`Deleted round (${data.questions_removed} questions removed).`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Delete failed.", "error");
+  }
+}
+
+async function loadArchiveStats() {
+  const container = document.getElementById("archive-stats-container");
+  if (!container) return;
+  try {
+    const res = await fetch("/api/archive/stats");
+    const s = await res.json();
+    const topCats = Object.entries(s.categories || {}).slice(0, 3).map(([k, v]) => `${k} (${v})`).join(" · ");
+    const topAnswers = (s.most_targeted_answers || []).slice(0, 3).map((a) => `${a.target_answer} ×${a.count}`).join(" · ");
+    container.innerHTML = `
+      <div class="flex flex-wrap gap-2 text-[11px] font-mono-code mb-4">
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-purple-300">🗄 ${s.total_questions} questions · ${s.unique_answers} unique answers</span>
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-cyan-300">📅 ${s.year_min ?? "—"}–${s.year_max ?? "—"}</span>
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-indigo-300">Top categories: ${escapeHtml(topCats || "—")}</span>
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-rose-500/40 text-rose-300" title="Most-repeated target answers in the archive — fresh-angle fuel">♻️ Most-targeted: ${escapeHtml(topAnswers || "—")}</span>
+      </div>`;
+  } catch (e) {
+    console.error("Failed to load archive stats:", e);
+  }
+}
+
 async function reorderCurrentRound(strategy) {
   if (!strategy) return;
   const res = await fetch("/api/sets/reorder", {
@@ -1903,6 +1988,9 @@ async function loadRoundSet() {
             )}, ${JSON.stringify(
           q.target_answer
         )})' class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[11px] text-slate-200 transition">Edit in IDE</button>
+            <button onclick='editSetQuestion(${q.id}, ${JSON.stringify(
+              q.question_text
+            )}, ${JSON.stringify(q.target_answer)}, ${JSON.stringify(q.category || "General")})' title="Edit question / answer / category in place" class="px-2.5 py-1 rounded-lg bg-amber-950/60 hover:bg-amber-900 text-[11px] text-amber-200 transition">✏️ Edit</button>
             <button onclick="removeFromRoundSet(${
               q.id
             })" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-800 text-[11px] text-rose-200 transition">✕</button>
@@ -2483,6 +2571,7 @@ function renderHostConsole() {
         <button onclick="hostAddTeam()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-emerald-300 border border-slate-700">＋ Team</button>
         <button onclick="hostExportStandings()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-cyan-300 border border-slate-700">⬇ Standings</button>
         <button onclick="hostResetNight()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 border border-slate-700">↺ Reset Night</button>
+        <button onclick="window.open(HOST_STATE.sessionId ? '/api/shownight/projector?session_id=' + HOST_STATE.sessionId : '/api/shownight/projector', '_blank')" title="Audience-safe standings board for the projector (scores only, auto-refreshing)" class="px-2.5 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 text-[11px] font-semibold text-indigo-200 border border-indigo-700/50">📺 Projector Board</button>
         <button onclick="hostNextQuestion(-1)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 border border-slate-700">← Prev Q</button>
         <button onclick="hostNextQuestion(1)" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-bold text-white">Next Q &amp; Rotate Direct →</button>
       </div>
