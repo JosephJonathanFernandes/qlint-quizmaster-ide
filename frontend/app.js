@@ -1872,6 +1872,23 @@ async function deleteCurrentRound() {
   }
 }
 
+async function searchAllRounds() {
+  const q = (document.getElementById("round-search-input")?.value || "").trim();
+  const out = document.getElementById("round-search-results");
+  if (!out) return;
+  if (!q) { out.innerHTML = ""; return; }
+  const res = await fetch(`/api/sets/search?q=${encodeURIComponent(q)}`);
+  const data = await res.json();
+  out.innerHTML = (data.hits || []).length
+    ? `<div class="flex flex-col gap-1.5 mb-4">${data.hits.map((h) => `
+        <div class="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+          <span class="font-mono-code text-cyan-300">${escapeHtml(h.set_name)}</span>
+          <span class="text-slate-500">Q${h.position} · ${escapeHtml(h.category)} · Ans: <strong class="text-emerald-300">${escapeHtml(h.target_answer)}</strong></span>
+          <div class="text-slate-300 italic mt-0.5">"${escapeHtml(h.question_excerpt)}"</div>
+        </div>`).join("")}</div>`
+    : `<div class="text-xs text-slate-400 mb-4">No round questions match "${escapeHtml(q)}".</div>`;
+}
+
 async function loadArchiveStats() {
   const container = document.getElementById("archive-stats-container");
   if (!container) return;
@@ -1935,12 +1952,39 @@ async function loadRoundSet() {
   if (pptxLink) pptxLink.href = `/api/sets/export/pptx?set_name=${enc}`;
   const csvLink = document.getElementById("link-export-csv");
   const ankiLink = document.getElementById("link-export-anki");
+  const runLink = document.getElementById("link-export-runofshow");
   if (csvLink) csvLink.href = `/api/sets/export/csv?set_name=${enc}`;
   if (ankiLink) ankiLink.href = `/api/sets/export/anki?set_name=${enc}`;
+  if (runLink) runLink.href = `/api/sets/export/runofshow?set_name=${enc}`;
 
   try {
     const res = await fetch(`/api/sets?set_name=${enc}`);
     const data = await res.json();
+    let preflightHtml = "";
+    try {
+      const pfRes = await fetch(`/api/sets/preflight?set_name=${enc}`);
+      const pf = await pfRes.json();
+      const badge =
+        pf.verdict === "READY TO GO LIVE"
+          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+          : pf.verdict === "NOT READY"
+            ? "bg-rose-500/20 text-rose-300 border-rose-500/50"
+            : "bg-amber-500/20 text-amber-300 border-amber-500/50";
+      const icon = { PASS: "✅", WARN: "⚠️", FAIL: "⛔" };
+      preflightHtml = `
+        <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 mb-4">
+          <div class="flex flex-wrap items-center gap-2 mb-2">
+            <span class="text-[11px] font-mono-code font-bold uppercase text-slate-300">🧪 Pre-Flight Checklist</span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${badge}">${escapeHtml(pf.verdict)}</span>
+            <span class="text-[11px] text-slate-400">${pf.pass_count} pass · ${pf.warn_count} warn · ${pf.fail_count} fail</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-300">
+            ${(pf.checks || []).map((c) => `<div>${icon[c.status] || "•"} <strong class="text-slate-100">${escapeHtml(c.label)}:</strong> ${escapeHtml(c.detail)}</div>`).join("")}
+          </div>
+        </div>`;
+    } catch (e) {
+      console.error("Preflight fetch failed:", e);
+    }
 
     const spoilersHtml =
       data.cross_question_spoilers && data.cross_question_spoilers.length > 0
@@ -2031,6 +2075,8 @@ async function loadRoundSet() {
       ${spoilersHtml}
 
       ${renderRoundIntegrityHtml(data)}
+
+      ${preflightHtml}
 
       ${renderDiversityAuditHtml(data.diversity_audit)}
 
@@ -2369,7 +2415,17 @@ function playStageBuzzerChime() {
   } catch (e) {}
 }
 
+function syncHostTimer(seconds) {
+  if (!HOST_STATE.sessionId) return;
+  fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/timer`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seconds }),
+  }).catch(() => {});
+}
+
 function startHostTimer(seconds) {
+  syncHostTimer(seconds);
   if (HOST_STATE.timerInterval) clearInterval(HOST_STATE.timerInterval);
   HOST_STATE.timerSec = seconds;
   const updateDisplay = () => {
@@ -2397,6 +2453,7 @@ function startHostTimer(seconds) {
 }
 
 function stopHostTimer() {
+  syncHostTimer(0);
   if (HOST_STATE.timerInterval) {
     clearInterval(HOST_STATE.timerInterval);
     HOST_STATE.timerInterval = null;

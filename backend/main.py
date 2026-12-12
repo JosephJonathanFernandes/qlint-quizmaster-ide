@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.3.0",
+    version="1.4.0",
 )
 
 app.add_middleware(
@@ -578,6 +578,25 @@ async def delete_quiz_round(set_name: str = "KQA Open Finals — Round 1") -> Di
     return set_manager.delete_round(set_name)
 
 
+@app.get("/api/sets/preflight")
+async def get_set_preflight(set_name: str = "KQA Open Finals — Round 1") -> Dict[str, Any]:
+    """Night-of go/no-go checklist: spoilers, duplicates, lint coverage, balance, runtime."""
+    return set_manager.preflight_checklist(set_name)
+
+
+@app.get("/api/sets/search")
+async def search_all_rounds(q: str = "") -> Dict[str, Any]:
+    """Search every round's questions/answers ('where did I use Kubrick?')."""
+    hits = set_manager.search_all_rounds(q)
+    return {"query": q, "total": len(hits), "hits": hits}
+
+
+@app.get("/api/sets/export/runofshow", response_class=HTMLResponse)
+async def export_set_run_of_show(set_name: str = "KQA Open Finals — Round 1"):
+    """Printable QM desk pack: pre-flight checklist, running order + master key, blank scoresheet."""
+    return HTMLResponse(content=set_manager.export_run_of_show_html(set_name=set_name))
+
+
 @app.get("/api/sets/export/slides", response_class=HTMLResponse)
 async def export_set_slides(set_name: str = "KQA Open Finals — Round 1"):
     html_deck = set_manager.export_standalone_html_deck(set_name=set_name)
@@ -691,6 +710,19 @@ async def add_show_team(session_id: int, payload: ShowNightRenamePayload) -> Dic
 async def rename_show_team(session_id: int, payload: ShowNightRenamePayload) -> Dict[str, Any]:
     session = show_night.rename_team(session_id, payload.old_name, payload.new_name)
     return session or {"status": "not_found", "id": session_id}
+
+
+class ShowNightTimerPayload(BaseModel):
+    seconds: int = 0
+
+
+@app.post("/api/shownight/sessions/{session_id}/timer")
+async def set_show_timer(session_id: int, payload: ShowNightTimerPayload) -> Dict[str, Any]:
+    """Arm/clear the countdown synced to the projector board (0 = clear)."""
+    session = show_night.set_timer(session_id, payload.seconds)
+    if session is None:
+        return {"status": "not_found", "id": session_id}
+    return {"status": "timer_set", "timer_ends_at": session.get("timer_ends_at"), "timer_seconds": session.get("timer_seconds")}
 
 
 @app.post("/api/shownight/sessions/{session_id}/close")

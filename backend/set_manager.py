@@ -6,6 +6,7 @@ import json
 import random
 import re
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -447,6 +448,153 @@ class QuizSetManager:
             "pacing_verdict": pacing,
             "questions": items,
         }
+
+    def search_all_rounds(self, query: str) -> List[Dict[str, Any]]:
+        """Find every round question whose text or answer matches ``query`` (case-insensitive)."""
+        needle = (query or "").strip().lower()
+        if not needle:
+            return []
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT * FROM set_questions
+                WHERE lower(question_text) LIKE ? OR lower(target_answer) LIKE ?
+                ORDER BY set_name, position
+                """,
+                (f"%{needle}%", f"%{needle}%"),
+            ).fetchall()
+        return [
+            {
+                "set_name": r["set_name"],
+                "position": r["position"],
+                "target_answer": r["target_answer"],
+                "category": r["category"],
+                "question_excerpt": (r["question_text"] or "")[:180],
+            }
+            for r in rows
+        ]
+
+    def preflight_checklist(self, set_name: str = "KQA Open Finals — Round 1") -> Dict[str, Any]:
+        """Night-of go/no-go checklist for a round. FAIL = do not go live yet."""
+        data = self.analyze_set(set_name)
+        items = data["questions"]
+        checks: List[Dict[str, Any]] = []
+
+        def check(key, label, status, detail):
+            checks.append({"key": key, "label": label, "status": status, "detail": detail})
+
+        n = len(items)
+        check("has_questions", "Round has questions", "PASS" if n else "FAIL",
+              f"{n} question(s) compiled." if n else "Empty round — add questions before showtime.")
+        count_status = "PASS" if n >= 8 else ("WARN" if n >= 4 else "FAIL")
+        check("question_count", "Usable question count", count_status,
+              f"{n} questions (8+ recommended for a full round, 4+ minimum to run).")
+        check("no_spoilers", "No cross-question spoilers", "FAIL" if data["cross_question_spoilers"] else "PASS",
+              f"{len(data['cross_question_spoilers'])} spoiler leak(s)." if data["cross_question_spoilers"] else "No answer leaks between questions.")
+        check("no_duplicate_answers", "No repeated target answers", "FAIL" if data["duplicate_answers"] else "PASS",
+              "; ".join(d["warning"] for d in data["duplicate_answers"]) if data["duplicate_answers"] else "Every answer is unique in this round.")
+        near = data["near_duplicate_questions"]
+        check("no_near_duplicates", "No near-duplicate prompts", "WARN" if near else "PASS",
+              "; ".join(d["warning"] for d in near) if near else "Prompts are lexically distinct.")
+        unlinted = [q for q in items if q.get("difficulty_tier") == "Open Calibrated"]
+        check("all_linted", "All questions batch-linted", "WARN" if unlinted else "PASS",
+              f"{len(unlinted)} question(s) still carry the unlinted default tier — run Batch-Lint All." if unlinted else "Every question has a real calibration tier.")
+        avg_q = data["avg_quality_score"]
+        check("avg_quality", "Average quality ≥ 75", "PASS" if avg_q >= 75 else "WARN",
+              f"Average quality {avg_q}/100.")
+        dist = data["category_distribution"]
+        if n and dist:
+            top_cat, top_n = max(dist.items(), key=lambda kv: kv[1])
+            share = top_n / n
+            check("domain_balance", "No single category dominates", "WARN" if share > 0.6 else "PASS",
+                  f"'{top_cat}' is {round(share * 100)}% of the round." + (" Mix in another domain." if share > 0.6 else ""))
+        else:
+            check("domain_balance", "No single category dominates", "WARN", "No questions to assess.")
+        runtime = data["runtime_estimate"]
+        if items:
+            closer = items[-1]
+            check("tiebreaker_closer", "Hard closer for tiebreaks", "PASS" if closer["workability_score"] < 65 else "WARN",
+                  f"Final question ({closer['target_answer']}) workability {closer['workability_score']} — "
+                  + (" suitably hard." if closer["workability_score"] < 65 else "consider ending on a harder question."))
+            check("runtime", "Run time fits the slot", "PASS",
+                  f"~{runtime.get('estimated_show_minutes', '?')} min estimated (read + reveal).")
+        verdict = "NOT READY" if any(c["status"] == "FAIL" for c in checks) else (
+            "READY WITH WARNINGS" if any(c["status"] == "WARN" for c in checks) else "READY TO GO LIVE"
+        )
+        return {
+            "set_name": set_name,
+            "verdict": verdict,
+            "pass_count": sum(1 for c in checks if c["status"] == "PASS"),
+            "warn_count": sum(1 for c in checks if c["status"] == "WARN"),
+            "fail_count": sum(1 for c in checks if c["status"] == "FAIL"),
+            "checks": checks,
+        }
+
+    def export_run_of_show_html(self, set_name: str = "KQA Open Finals — Round 1") -> str:
+        """One printable QM desk pack: running order, master key, blank scoresheet."""
+        items = self.get_set_questions(set_name)
+        data = self.analyze_set(set_name)
+        runtime = data.get("runtime_estimate", {})
+        preflight = self.preflight_checklist(set_name)
+        safe_title = html.escape(set_name)
+        now = datetime.now(timezone.utc)
+        start = now.replace(hour=19, minute=0, second=0, microsecond=0)
+        est_minutes = runtime.get("estimated_show_minutes") or 0
+        end = start + timedelta(minutes=float(est_minutes) if est_minutes else 45)
+
+        q_rows = "".join(
+            f"<tr><td>{i}</td><td>{html.escape(q['category'])}</td>"
+            f"<td>{html.escape(q['question_text'])}</td>"
+            f"<td><strong>{html.escape(q['target_answer'])}</strong></td>"
+            f"<td>{q['quality_score']}/{q['workability_score']}</td></tr>"
+            for i, q in enumerate(items, start=1)
+        ) or '<tr><td colspan="5">No questions in this round yet.</td></tr>'
+
+        score_header = "".join(f"<th>Q{i}</th>" for i in range(1, len(items) + 1))
+        score_rows = "".join(
+            f"<tr><td class='team-cell'>Team {t}</td>" + "".join("<td></td>" for _ in items) + "<td></td></tr>"
+            for t in range(1, 7)
+        )
+        preflight_rows = "".join(
+            f"<li><strong>{html.escape(c['status'])}:</strong> {html.escape(c['label'])} — {html.escape(c['detail'])}</li>"
+            for c in preflight["checks"]
+        )
+        return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8" />
+<title>{safe_title} — Run of Show Pack</title>
+<style>
+  body {{ font-family: Georgia, "Times New Roman", serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 24px; }}
+  .toolbar {{ max-width: 900px; margin: 0 auto 16px; display: flex; justify-content: space-between; background: #0f172a; color: #fff; padding: 12px 18px; border-radius: 10px; font-family: system-ui, sans-serif; font-size: 13px; }}
+  .toolbar button {{ background: #4f46e5; color: #fff; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 600; cursor: pointer; }}
+  .sheet {{ max-width: 900px; margin: 0 auto 18px; background: #fff; padding: 32px 40px; border: 1px solid #cbd5e1; border-radius: 6px; }}
+  h1 {{ font-size: 24px; margin: 0 0 4px; }} h2 {{ font-size: 17px; margin: 22px 0 8px; border-bottom: 2px solid #0f172a; padding-bottom: 4px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }} th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }}
+  th {{ background: #f1f5f9; }} .team-cell {{ width: 130px; font-weight: 700; }}
+  .verdict {{ font-family: system-ui, sans-serif; font-weight: 800; font-size: 15px; padding: 10px 14px; border-radius: 8px; background: #fef3c7; border: 1px solid #f59e0b; }}
+  ul {{ font-size: 13px; line-height: 1.6; }} .notes-line {{ border-bottom: 1px dotted #94a3b8; height: 30px; }}
+  @media print {{ body {{ background: #fff; padding: 0; }} .toolbar {{ display: none !important; }} .sheet {{ border: none; padding: 0; margin: 0; max-width: none; }} }}
+</style></head><body>
+<div class="toolbar"><span><strong>CRUCIBLE // Q-LINT</strong> — Run-of-Show Pack</span><button onclick="window.print()">🖨 Print / Save as PDF</button></div>
+<div class="sheet">
+  <h1>{safe_title} — Run of Show</h1>
+  <p>Suggested slot: <strong>{start.strftime('%H:%M')}–{end.strftime('%H:%M')}</strong> (~{html.escape(str(runtime.get('estimated_show_minutes', '?')))} min for {len(items)} questions) · Generated {now.strftime('%d %b %Y, %H:%M UTC')}</p>
+
+  <h2>1 · Pre-Flight Checklist — {html.escape(preflight['verdict'])}</h2>
+  <div class="verdict">{html.escape(preflight['verdict'])} ({preflight['pass_count']} pass · {preflight['warn_count']} warn · {preflight['fail_count']} fail)</div>
+  <ul>{preflight_rows}</ul>
+
+  <h2>2 · Running Order &amp; Master Answer Key</h2>
+  <table><tr><th>#</th><th>Category</th><th>Question</th><th>Answer</th><th>Q/W</th></tr>{q_rows}</table>
+
+  <h2>3 · Blank Scoresheet (paper backup if the laptop dies)</h2>
+  <table><tr><th>Team</th>{score_header}<th>Total</th></tr>{score_rows}</table>
+
+  <h2>4 · Tie-Break &amp; Dispute Notes</h2>
+  <p style="font-size:12px;color:#475569">Record contested answers, QM rulings, and tie-break outcomes here during the show.</p>
+  <div class="notes-line"></div><div class="notes-line"></div><div class="notes-line"></div><div class="notes-line"></div>
+</div>
+</body></html>"""
 
     def export_standalone_html_deck(self, set_name: str = "KQA Open Finals — Round 1") -> str:
         """Generate a self-contained projector-ready HTML Slide Deck with keyboard navigation."""

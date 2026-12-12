@@ -82,7 +82,33 @@ class ShowNightEngine:
                 )
                 """
             )
+            # v1.4 synced stage-timer columns (idempotent migration for older DBs).
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(show_sessions)").fetchall()}
+            if "timer_ends_at" not in cols:
+                conn.execute("ALTER TABLE show_sessions ADD COLUMN timer_ends_at TEXT")
+            if "timer_seconds" not in cols:
+                conn.execute("ALTER TABLE show_sessions ADD COLUMN timer_seconds INTEGER DEFAULT 0")
             conn.commit()
+
+    def set_timer(self, session_id: int, seconds: int) -> Optional[Dict[str, Any]]:
+        """Arm (seconds>0) or clear (seconds<=0) the synced stage countdown."""
+        seconds = int(seconds)
+        ends_at = None
+        if seconds > 0:
+            from datetime import datetime, timedelta, timezone
+
+            ends_at = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
+        with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM show_sessions WHERE id = ?", (session_id,)
+            ).fetchone() is None:
+                return None
+            conn.execute(
+                "UPDATE show_sessions SET timer_ends_at = ?, timer_seconds = ? WHERE id = ?",
+                (ends_at, max(0, seconds), session_id),
+            )
+            conn.commit()
+        return self.get_session(session_id)
 
     # ------------------------------------------------------------------ CRUD
     def create_session(self, set_name: str, title: str, teams: List[str]) -> Dict[str, Any]:
@@ -365,6 +391,8 @@ class ShowNightEngine:
   .score {{ font-size: 40px; font-weight: 800; font-family: ui-monospace, monospace; min-width: 110px; text-align: right; }}
   .pos {{ color: #6ee7b7; }} .neg {{ color: #fda4af; }}
   #ticker {{ margin-top: 24px; font-size: 15px; color: #cbd5e1; min-height: 22px; }}
+  #timer {{ display: none; text-align: center; font-size: 64px; font-weight: 800; font-family: ui-monospace, monospace; padding: 10px; margin-bottom: 22px; border-radius: 16px; background: rgba(8,145,178,.18); border: 2px solid #0891b2; color: #67e8f9; }}
+  #timer.urgent {{ background: rgba(225,29,72,.22); border-color: #e11d48; color: #fda4af; animation: pulse 1s infinite; }}
   .flash {{ animation: pulse 1.2s ease-out; }}
   @keyframes pulse {{ 0% {{ background: rgba(245,158,11,.45); }} 100% {{ background: rgba(15,23,42,.85); }} }}
 </style>
@@ -372,16 +400,28 @@ class ShowNightEngine:
 <body>
   <h1>{title}</h1>
   <div class="sub">Live Standings · auto-refreshing · Crucible Show-Night</div>
+  <div id="timer">0:30</div>
   <div id="board"><div class="sub">Waiting for scores…</div></div>
   <div id="ticker"></div>
   <script>
     const SESSION = {payload};
-    let lastEventId = 0, firstLoad = true;
+    let lastEventId = 0, firstLoad = true, timerEndsAt = null;
+    function tickTimer() {{
+      const el = document.getElementById('timer');
+      if (!timerEndsAt) {{ el.style.display = 'none'; return; }}
+      const remain = Math.max(0, Math.round((Date.parse(timerEndsAt) - Date.now()) / 1000));
+      el.style.display = 'block';
+      el.textContent = remain > 0 ? Math.floor(remain / 60) + ':' + String(remain % 60).padStart(2, '0') : "TIME'S UP";
+      el.classList.toggle('urgent', remain <= 5);
+    }}
+    setInterval(tickTimer, 250);
     function esc(s) {{ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
     async function refresh() {{
       try {{
         const res = await fetch('/api/shownight/sessions/' + SESSION.session_id);
         const s = await res.json();
+        timerEndsAt = s.timer_ends_at || null;
+        tickTimer();
         const board = document.getElementById('board');
         board.innerHTML = (s.standings || []).map((r, i) => `
           <div class="row ${{i === 0 ? 'leader' : ''}} ${{!firstLoad && r._flash ? 'flash' : ''}}">

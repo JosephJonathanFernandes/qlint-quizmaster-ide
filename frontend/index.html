@@ -734,6 +734,9 @@
             <button onclick="toggleHostConsole()" id="btn-toggle-host-console" class="px-3.5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-xs font-bold transition flex items-center gap-1.5">
               <span>🏆</span><span>Host Scoreboard</span>
             </button>
+            <a id="link-export-runofshow" href="/api/sets/export/runofshow" target="_blank" title="Printable QM desk pack: pre-flight checklist, running order + master key, blank scoresheet" class="px-3.5 py-2.5 rounded-xl bg-teal-950/70 hover:bg-teal-900/80 text-teal-200 border border-teal-700/50 text-xs font-bold transition flex items-center gap-1.5">
+              <span>🧪</span><span>Run-of-Show Pack ↗</span>
+            </a>
             <a id="link-export-slides" href="/api/sets/export/slides" target="_blank" class="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-bold shadow-lg transition flex items-center gap-1.5">
               <span>🎬</span><span>Projector Deck ↗</span>
             </a>
@@ -869,6 +872,12 @@
         </div>
 
         <div id="archive-stats-container"></div>
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <span class="text-xs font-semibold text-slate-300">🔎 Search all rounds:</span>
+          <input id="round-search-input" type="text" placeholder="e.g. Kubrick, Frankenstein, covalent…" class="w-64 bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" onkeydown="if (event.key === 'Enter') searchAllRounds()" />
+          <button onclick="searchAllRounds()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-cyan-300 border border-slate-700 transition">Find in Rounds</button>
+        </div>
+        <div id="round-search-results"></div>
         <div id="archive-table-container" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </div>
     </section>

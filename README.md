@@ -57,6 +57,10 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🧪 Pre-Flight Go/No-Go Checklist (v1.4):** One panel that answers "can I run this round tonight?" — question count, cross-spoilers, duplicate answers, near-duplicates, unlinted-question count (default-tier marker), average quality, category skew, hard-closer-for-tiebreaks, and runtime fit, rolled into **READY TO GO LIVE / READY WITH WARNINGS / NOT READY**.
+- **🧾 Run-of-Show Pack (v1.4):** One printable QM desk document (`/api/sets/export/runofshow`) — suggested slot from the runtime estimate, pre-flight checklist, running order with master answer key, a blank paper scoresheet (laptop-dies insurance), and dispute-notes lines.
+- **🔎 Cross-Round Search (v1.4):** "Where did I use Kubrick?" — searches every round's questions and answers from the Archive tab.
+- **⏱ Synced Stage Timer (v1.4):** The host console's 30s/15s countdown now syncs to the server and appears on the projector standings board (with urgent flash under 5s and a TIME'S UP state), so the audience sees the clock too.
 - **🗄 Archive Analytics (v1.3):** `/api/archive/stats` + header chips in the Archive tab: question/unique-answer counts, year span, top categories, and the **most-targeted answers** hall of shame (fresh-angle fuel).
 - **📊 CSE Academic Evaluation Suite:** 5-case empirical benchmark with 1-click **IEEE/ACM LaTeX Table** and **CSV** export.
 
@@ -83,7 +87,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`39/39` Passing)
+## Automated Tests (`44/44` Passing)
 
 ```powershell
 pytest -v
