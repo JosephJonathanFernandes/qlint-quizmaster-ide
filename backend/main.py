@@ -36,6 +36,18 @@ from backend.list_it_engine import verify_list_it_round, LIST_IT_PRESETS
 from backend.pptx_exporter import build_round_pptx_bytes
 from backend.variable_linter import audit_variable_bindings
 from backend.floor_rescue import generate_floor_rescue_hints
+from backend.show_night import show_night
+from backend.prelims_merit import (
+    grade_paper_and_build_merit,
+    merit_list_csv,
+    merit_list_markdown,
+)
+from backend.interchange import (
+    set_to_csv,
+    archive_to_csv,
+    set_to_anki_tsv,
+    parse_set_csv,
+)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -45,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.0.0",
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -240,12 +252,16 @@ async def export_full_workspace() -> Dict[str, Any]:
     archive_items = archive_engine.list_questions()
     rounds = set_manager.list_sets()
     rounds_detail = [set_manager.analyze_set(r["set_name"]) for r in rounds]
+    sessions_detail = [
+        show_night.get_session(s["id"]) for s in show_night.list_sessions()
+    ]
     return {
         "format": "crucible-qlint-workspace-v1",
         "archive_count": len(archive_items),
         "rounds_count": len(rounds_detail),
         "archive": archive_items,
         "rounds": rounds_detail,
+        "shownight_sessions": sessions_detail,
     }
 
 
@@ -279,11 +295,35 @@ async def import_full_workspace(payload: Dict[str, Any]) -> Dict[str, Any]:
                 existing_texts.add(q["question_text"].strip().lower())
                 imported_round_qs += 1
 
+    imported_sessions = 0
+    for sess in payload.get("shownight_sessions", []):
+        if not isinstance(sess, dict) or not sess.get("teams"):
+            continue
+        created = show_night.create_session(
+            set_name=str(sess.get("set_name", "")),
+            title=str(sess.get("title", "")),
+            teams=[str(t) for t in sess["teams"]],
+        )
+        for ev in sess.get("events", []):
+            if isinstance(ev, dict) and ev.get("team_name") and ev.get("action"):
+                show_night.record_event(
+                    session_id=created["id"],
+                    team_name=str(ev["team_name"]),
+                    question_pos=int(ev.get("question_pos", 1)),
+                    action=str(ev["action"]),
+                    delta=ev.get("delta"),
+                    note=str(ev.get("note", "")),
+                )
+        if str(sess.get("status", "")).upper() == "CLOSED":
+            show_night.close_session(created["id"])
+        imported_sessions += 1
+
     return {
         "status": "restored",
         "imported_archive": imported_archive,
         "imported_rounds": imported_rounds,
         "imported_round_questions": imported_round_qs,
+        "imported_shownight_sessions": imported_sessions,
     }
 
 
@@ -399,6 +439,106 @@ async def delete_from_quiz_set(item_id: int) -> Dict[str, Any]:
     return {"status": "deleted" if ok else "not_found", "id": item_id}
 
 
+class ReorderPayload(BaseModel):
+    set_name: str = "KQA Open Finals — Round 1"
+    strategy: str = "random"  # random | easy_to_hard | hard_to_easy
+    seed: Optional[int] = None
+
+
+@app.post("/api/sets/reorder")
+async def reorder_quiz_set(payload: ReorderPayload) -> Dict[str, Any]:
+    """Shuffle a round, or sort it into an easy-to-hard / hard-to-easy difficulty arc."""
+    try:
+        return set_manager.reorder_set(payload.set_name, payload.strategy, payload.seed)
+    except ValueError as exc:
+        return {"status": "error", "detail": str(exc)}
+
+
+class PullToRoundPayload(BaseModel):
+    set_name: str = "KQA Open Finals — Round 1"
+    archive_ids: list = []
+    category: str = ""
+    limit: int = 10
+    shuffle: bool = False
+    seed: Optional[int] = None
+
+
+@app.post("/api/archive/pull-to-round")
+async def pull_archive_to_round(payload: PullToRoundPayload) -> Dict[str, Any]:
+    """Pull archive questions into a round, skipping answers/texts already in it.
+
+    Give ``archive_ids`` to pull specific cards, or a ``category`` + ``limit``
+    to draw the first N matching archive questions (optionally shuffled).
+    """
+    import random as _random
+
+    candidates = archive_engine.list_questions(category=payload.category)
+    if payload.archive_ids:
+        wanted = {str(i) for i in payload.archive_ids}
+        candidates = [c for c in candidates if str(c["id"]) in wanted]
+    if payload.shuffle:
+        _random.Random(payload.seed).shuffle(candidates)
+    candidates = candidates[: max(0, int(payload.limit))]
+
+    set_manager.create_round(payload.set_name)
+    existing = set_manager.get_set_questions(payload.set_name)
+    existing_texts = {q["question_text"].strip().lower() for q in existing}
+    existing_answers = {q["target_answer"].strip().lower() for q in existing}
+
+    added: List[str] = []
+    skipped: List[Dict[str, Any]] = []
+    for cand in candidates:
+        text = (cand.get("question_excerpt") or "").strip()
+        answer = (cand.get("target_answer") or "").strip()
+        if not text or not answer:
+            skipped.append({"id": cand.get("id"), "reason": "empty question/answer in archive"})
+            continue
+        if answer.lower() in existing_answers:
+            skipped.append({"id": cand.get("id"), "reason": f"answer '{answer}' already in round"})
+            continue
+        if text.lower() in existing_texts:
+            skipped.append({"id": cand.get("id"), "reason": "identical question already in round"})
+            continue
+        set_manager.add_question_to_set({
+            "set_name": payload.set_name,
+            "question_text": text,
+            "target_answer": answer,
+            "category": cand.get("category", "General"),
+            "funda_notes": cand.get("canonical_funda", ""),
+        })
+        existing_texts.add(text.lower())
+        existing_answers.add(answer.lower())
+        added.append(answer)
+    return {
+        "status": "pulled",
+        "set_name": payload.set_name,
+        "added_count": len(added),
+        "added_answers": added,
+        "skipped": skipped,
+    }
+
+
+class MeritPaperPayload(BaseModel):
+    questions: list = []
+    cutoff_top_n: Optional[int] = None
+    cutoff_score: Optional[float] = None
+    title: str = "Prelims Merit List"
+
+
+@app.post("/api/prelims/merit")
+async def build_prelims_merit(payload: MeritPaperPayload) -> Dict[str, Any]:
+    """Grade a full prelims paper ('Team: Answer' sheets) into a ranked merit list
+    with tie-breakers, a finals cutoff, discrimination stats, and CSV/Markdown exports."""
+    merit = grade_paper_and_build_merit(
+        payload.questions,
+        cutoff_top_n=payload.cutoff_top_n,
+        cutoff_score=payload.cutoff_score,
+    )
+    merit["csv"] = merit_list_csv(merit)
+    merit["markdown"] = merit_list_markdown(merit, title=payload.title)
+    return merit
+
+
 @app.get("/api/sets/export/slides", response_class=HTMLResponse)
 async def export_set_slides(set_name: str = "KQA Open Finals — Round 1"):
     html_deck = set_manager.export_standalone_html_deck(set_name=set_name)
@@ -414,6 +554,182 @@ async def export_set_pptx(set_name: str = "KQA Open Finals — Round 1"):
         content=pptx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         headers={"Content-Disposition": f'attachment; filename="{safe_slug}-deck.pptx"'},
+    )
+
+
+# ============================================================================
+# SHOW-NIGHT: persistent live scoring sessions (survives refresh/restart)
+# ============================================================================
+
+class ShowNightCreatePayload(BaseModel):
+    set_name: str = "KQA Open Finals — Round 1"
+    title: str = ""
+    teams: list = []
+
+
+class ShowNightEventPayload(BaseModel):
+    team_name: str
+    question_pos: int = 1
+    action: str = "DIRECT_HIT"
+    delta: Optional[int] = None
+    note: str = ""
+
+
+class ShowNightRenamePayload(BaseModel):
+    old_name: str
+    new_name: str
+
+
+@app.post("/api/shownight/sessions")
+async def create_show_night(payload: ShowNightCreatePayload) -> Dict[str, Any]:
+    """Open a persistent live session for the host console (roster + zeroed scores)."""
+    return show_night.create_session(
+        set_name=payload.set_name,
+        title=payload.title or payload.set_name,
+        teams=[str(t) for t in payload.teams],
+    )
+
+
+@app.get("/api/shownight/sessions")
+async def list_show_nights() -> Dict[str, Any]:
+    return {"sessions": show_night.list_sessions()}
+
+
+@app.get("/api/shownight/sessions/{session_id}")
+async def get_show_night(session_id: int) -> Dict[str, Any]:
+    session = show_night.get_session(session_id)
+    if session is None:
+        return {"status": "not_found", "id": session_id}
+    return session
+
+
+@app.post("/api/shownight/sessions/{session_id}/events")
+async def record_show_event(session_id: int, payload: ShowNightEventPayload) -> Dict[str, Any]:
+    try:
+        event = show_night.record_event(
+            session_id=session_id,
+            team_name=payload.team_name,
+            question_pos=payload.question_pos,
+            action=payload.action,
+            delta=payload.delta,
+            note=payload.note,
+        )
+    except ValueError as exc:
+        return {"status": "error", "detail": str(exc)}
+    if event is None:
+        return {"status": "not_found", "id": session_id}
+    return {"status": "recorded", "event": event}
+
+
+@app.post("/api/shownight/sessions/{session_id}/undo")
+async def undo_show_event(session_id: int) -> Dict[str, Any]:
+    undone = show_night.undo_last(session_id)
+    return {"status": "undone" if undone else "nothing_to_undo", "event": undone}
+
+
+@app.post("/api/shownight/sessions/{session_id}/teams")
+async def add_show_team(session_id: int, payload: ShowNightRenamePayload) -> Dict[str, Any]:
+    session = show_night.add_team(session_id, payload.new_name)
+    return session or {"status": "not_found", "id": session_id}
+
+
+@app.post("/api/shownight/sessions/{session_id}/teams/rename")
+async def rename_show_team(session_id: int, payload: ShowNightRenamePayload) -> Dict[str, Any]:
+    session = show_night.rename_team(session_id, payload.old_name, payload.new_name)
+    return session or {"status": "not_found", "id": session_id}
+
+
+@app.post("/api/shownight/sessions/{session_id}/close")
+async def close_show_night(session_id: int) -> Dict[str, Any]:
+    session = show_night.close_session(session_id)
+    return session or {"status": "not_found", "id": session_id}
+
+
+@app.get("/api/shownight/sessions/{session_id}/standings.csv")
+async def export_show_standings_csv(session_id: int):
+    csv_text = show_night.standings_csv(session_id)
+    if csv_text is None:
+        return Response(content="not_found", status_code=404)
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="show-{session_id}-standings.csv"'},
+    )
+
+
+@app.get("/api/shownight/sessions/{session_id}/results.md")
+async def export_show_results_markdown(session_id: int):
+    md = show_night.results_markdown(session_id)
+    if md is None:
+        return Response(content="not_found", status_code=404)
+    return Response(
+        content=md,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="show-{session_id}-results.md"'},
+    )
+
+
+# ============================================================================
+# INTERCHANGE: CSV round-trip for rounds/archive + Anki revision decks
+# ============================================================================
+
+@app.get("/api/sets/export/csv")
+async def export_set_csv(set_name: str = "KQA Open Finals — Round 1"):
+    items = set_manager.get_set_questions(set_name=set_name)
+    safe_slug = "".join(c if c.isalnum() else "-" for c in set_name.lower()).strip("-") or "round"
+    return Response(
+        content=set_to_csv(items),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}.csv"'},
+    )
+
+
+@app.get("/api/sets/export/anki")
+async def export_set_anki(set_name: str = "KQA Open Finals — Round 1"):
+    items = set_manager.get_set_questions(set_name=set_name)
+    safe_slug = "".join(c if c.isalnum() else "-" for c in set_name.lower()).strip("-") or "round"
+    return Response(
+        content=set_to_anki_tsv(items),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}-anki.txt"'},
+    )
+
+
+@app.post("/api/sets/import/csv")
+async def import_set_csv(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Import a spreadsheet CSV into a round; duplicates (same question text) are skipped."""
+    set_name = str(payload.get("set_name", "")).strip() or "KQA Open Finals — Round 1"
+    valid, errors = parse_set_csv(str(payload.get("csv_text", "")))
+    set_manager.create_round(set_name)
+    existing = {
+        q["question_text"].strip().lower()
+        for q in set_manager.get_set_questions(set_name)
+    }
+    imported = 0
+    skipped_duplicates = 0
+    for item in valid:
+        if item["question_text"].strip().lower() in existing:
+            skipped_duplicates += 1
+            continue
+        set_manager.add_question_to_set({**item, "set_name": set_name})
+        existing.add(item["question_text"].strip().lower())
+        imported += 1
+    return {
+        "status": "imported",
+        "set_name": set_name,
+        "imported": imported,
+        "skipped_duplicates": skipped_duplicates,
+        "errors": errors,
+    }
+
+
+@app.get("/api/archive/export/csv")
+async def export_archive_csv(q: str = "", category: str = ""):
+    items = archive_engine.list_questions(search_query=q, category=category)
+    return Response(
+        content=archive_to_csv(items),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="crucible-archive.csv"'},
     )
 
 

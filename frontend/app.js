@@ -63,11 +63,50 @@ function showToast(message, type = "info") {
   }, 3400);
 }
 
+const DRAFT_FIELDS = ["input-question", "input-answer", "input-aliases", "input-category", "input-style", "input-mode"];
+
+function saveDraftAutosave() {
+  try {
+    const draft = {};
+    DRAFT_FIELDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) draft[id] = el.value;
+    });
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch (e) {}
+}
+
+function setupDraftAutosave() {
+  DRAFT_FIELDS.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", saveDraftAutosave);
+  });
+}
+
+function restoreDraftAutosave() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+    if (!draft || !(draft["input-question"] || "").trim()) return false;
+    DRAFT_FIELDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && draft[id] !== undefined) el.value = draft[id];
+    });
+    if (typeof updateWordCount === "function") updateWordCount();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function initApp() {
   setupKeyboardShortcuts();
+  setupDraftAutosave();
   await Promise.all([refreshConfigStatus(), loadPresets(), loadArchiveList()]);
   if (PRESETS_CACHE.questions.length > 0) {
     selectPresetById(PRESETS_CACHE.questions[0].id, false);
+    if (restoreDraftAutosave()) {
+      showToast("↺ Restored your autosaved setter draft from last session.", "info");
+    }
     await runDiagnosticLinter();
   }
 }
@@ -1489,6 +1528,11 @@ async function loadArchiveList() {
         )})' class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[11px] font-semibold text-slate-200 transition">
             Inspect in Linter IDE →
           </button>
+          <button onclick='pullArchiveItemToRound(${JSON.stringify(
+            item.id
+          )})' title="Pull this archive question into the active round (skipped if its answer is already there)" class="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-[11px] font-semibold text-emerald-200 border border-emerald-700/50 transition">
+            ＋ Add to Round
+          </button>
         </div>
       </div>
     `
@@ -1732,6 +1776,67 @@ async function saveApiKeys() {
 // ============================================================================
 // TAB 3.5: ROUND SET BUILDER & CROSS-QUESTION SPOILER DETECTOR
 // ============================================================================
+function renderRoundIntegrityHtml(data) {
+  const dups = data.duplicate_answers || [];
+  const nearDups = data.near_duplicate_questions || [];
+  const arc = data.difficulty_arc || {};
+  const runtime = data.runtime_estimate || {};
+  if (!data.total_questions) return "";
+  const warnings = [
+    ...dups.map(
+      (d) => `<div class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200">♻️ <strong>Duplicate answer:</strong> ${escapeHtml(d.warning)}</div>`
+    ),
+    ...nearDups.map(
+      (d) => `<div class="p-3 rounded-xl bg-amber-950/50 border border-amber-500/60 text-xs text-amber-200">👯 <strong>Near-duplicate prompts:</strong> ${escapeHtml(d.warning)}</div>`
+    ),
+  ].join("");
+  const chips = `
+    <div class="flex flex-wrap gap-2 mb-4 text-[11px] font-mono-code">
+      <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-cyan-300">⏱ ~${escapeHtml(
+        String(runtime.estimated_show_minutes ?? "—")
+      )} min show (${escapeHtml(String(runtime.reading_minutes ?? "—"))} read + ${escapeHtml(
+        String(runtime.reveal_minutes ?? "—")
+      )} reveal)</span>
+      <span class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-indigo-300">📈 Difficulty arc: ${escapeHtml(
+        String(arc.opener_avg_workability ?? "—")
+      )} → ${escapeHtml(String(arc.middle_avg_workability ?? "—"))} → ${escapeHtml(
+        String(arc.closer_avg_workability ?? "—")
+      )} (workability)</span>
+    </div>
+    ${arc.verdict ? `<div class="text-[11px] text-slate-400 mb-4 -mt-2">${escapeHtml(arc.verdict)}</div>` : ""}`;
+  return warnings + chips;
+}
+
+async function reorderCurrentRound(strategy) {
+  if (!strategy) return;
+  const res = await fetch("/api/sets/reorder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, strategy }),
+  });
+  const data = await res.json();
+  if (data.order) {
+    showToast(`Reordered ${data.reordered} questions (${strategy.replace("_", " → ")}).`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Reorder failed.", "error");
+  }
+}
+
+async function pullArchiveItemToRound(archiveId) {
+  const res = await fetch("/api/archive/pull-to-round", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, archive_ids: [archiveId], limit: 1 }),
+  });
+  const data = await res.json();
+  if (data.added_count) {
+    showToast(`Added "${data.added_answers[0]}" to "${CURRENT_ROUND_NAME}".`, "success");
+  } else {
+    showToast(data.skipped?.[0]?.reason || "Could not add — already in round?", "warning");
+  }
+}
+
 async function loadRoundSet() {
   const container = document.getElementById("set-builder-container");
   if (!container) return;
@@ -1743,6 +1848,10 @@ async function loadRoundSet() {
   if (prelimsLink) prelimsLink.href = `/api/sets/export/prelims?set_name=${enc}`;
   if (slidesLink) slidesLink.href = `/api/sets/export/slides?set_name=${enc}`;
   if (pptxLink) pptxLink.href = `/api/sets/export/pptx?set_name=${enc}`;
+  const csvLink = document.getElementById("link-export-csv");
+  const ankiLink = document.getElementById("link-export-anki");
+  if (csvLink) csvLink.href = `/api/sets/export/csv?set_name=${enc}`;
+  if (ankiLink) ankiLink.href = `/api/sets/export/anki?set_name=${enc}`;
 
   try {
     const res = await fetch(`/api/sets?set_name=${enc}`);
@@ -1832,6 +1941,8 @@ async function loadRoundSet() {
       </div>
 
       ${spoilersHtml}
+
+      ${renderRoundIntegrityHtml(data)}
 
       ${renderDiversityAuditHtml(data.diversity_audit)}
 
@@ -2044,7 +2155,112 @@ let HOST_STATE = {
   history: [],
   timerSec: 0,
   timerInterval: null,
+  sessionId: null,
+  setName: null,
 };
+
+const HOST_STORAGE_KEY = "crucible-host-v1";
+const DRAFT_STORAGE_KEY = "crucible-draft-v1";
+
+// Persist the live scoreboard locally AND to the backend Show-Night engine so
+// a mid-final browser refresh cannot wipe the scores.
+function persistHostState() {
+  try {
+    localStorage.setItem(
+      HOST_STORAGE_KEY,
+      JSON.stringify({
+        teams: HOST_STATE.teams,
+        currentQIdx: HOST_STATE.currentQIdx,
+        directTeamIdx: HOST_STATE.directTeamIdx,
+        bouncePointerIdx: HOST_STATE.bouncePointerIdx,
+        pouncedThisQ: HOST_STATE.pouncedThisQ,
+        history: HOST_STATE.history,
+        sessionId: HOST_STATE.sessionId,
+        setName: HOST_STATE.setName,
+      })
+    );
+  } catch (e) {}
+}
+
+function restoreHostState(setName) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOST_STORAGE_KEY) || "null");
+    if (!saved || saved.setName !== setName || !Array.isArray(saved.teams) || !saved.teams.length) return false;
+    HOST_STATE.teams = saved.teams;
+    HOST_STATE.currentQIdx = saved.currentQIdx || 0;
+    HOST_STATE.directTeamIdx = saved.directTeamIdx || 0;
+    HOST_STATE.bouncePointerIdx = saved.bouncePointerIdx || 0;
+    HOST_STATE.pouncedThisQ = saved.pouncedThisQ || {};
+    HOST_STATE.history = saved.history || [];
+    HOST_STATE.sessionId = saved.sessionId || null;
+    HOST_STATE.setName = setName;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function ensureHostSession() {
+  if (HOST_STATE.sessionId) return;
+  try {
+    const res = await fetch("/api/shownight/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        set_name: HOST_STATE.setName || CURRENT_ROUND_NAME,
+        title: HOST_STATE.setName || CURRENT_ROUND_NAME,
+        teams: HOST_STATE.teams.map((t) => t.name),
+      }),
+    });
+    const data = await res.json();
+    if (data && data.id) {
+      HOST_STATE.sessionId = data.id;
+      persistHostState();
+    }
+  } catch (e) {
+    console.error("Show-Night session creation failed (local scoring continues):", e);
+  }
+}
+
+// Server is the durable record: if it holds more scoring events than this
+// browser (cleared storage, second device, restored backup), adopt its scores.
+async function reconcileHostFromServer() {
+  if (!HOST_STATE.sessionId) return;
+  try {
+    const res = await fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}`);
+    const session = await res.json();
+    const serverEvents = session.events || [];
+    if (!serverEvents.length || serverEvents.length <= HOST_STATE.history.length) return;
+    const scoreByTeam = {};
+    (session.standings || []).forEach((s) => (scoreByTeam[s.team_name] = s.score));
+    HOST_STATE.teams.forEach((t) => {
+      if (t.name in scoreByTeam) t.score = scoreByTeam[t.name];
+    });
+    HOST_STATE.history = [...serverEvents].reverse().map((ev) => ({
+      teamIdx: Math.max(0, HOST_STATE.teams.findIndex((t) => t.name === ev.team_name)),
+      delta: ev.delta,
+      isPounce: ev.action.startsWith("POUNCE"),
+      label: `Q${ev.question_pos}: ${ev.team_name} ${ev.action.replace("_", " ")} (${ev.delta >= 0 ? "+" : ""}${ev.delta})`,
+    }));
+    persistHostState();
+  } catch (e) {
+    console.error("Show-Night reconciliation skipped:", e);
+  }
+}
+
+function syncHostEvent(teamIdx, delta, isPounce) {
+  if (!HOST_STATE.sessionId) return;
+  const action = isPounce ? (delta > 0 ? "POUNCE_HIT" : "POUNCE_MISS") : "BOUNCE_HIT";
+  fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      team_name: HOST_STATE.teams[teamIdx].name,
+      question_pos: HOST_STATE.currentQIdx + 1,
+      action,
+    }),
+  }).catch((e) => console.error("Show-Night event sync failed:", e));
+}
 
 function playStageBuzzerChime() {
   try {
@@ -2107,9 +2323,17 @@ async function toggleHostConsole() {
   const btn = document.getElementById("btn-toggle-host-console");
   HOST_STATE.open = !HOST_STATE.open;
   if (HOST_STATE.open) {
-    const res = await fetch("/api/sets");
+    const restored = restoreHostState(CURRENT_ROUND_NAME);
+    const res = await fetch(`/api/sets?set_name=${encodeURIComponent(CURRENT_ROUND_NAME)}`);
     const data = await res.json();
     HOST_STATE.questions = data.questions || [];
+    if (!restored) {
+      HOST_STATE.setName = CURRENT_ROUND_NAME;
+      HOST_STATE.sessionId = null;
+    }
+    await ensureHostSession();
+    await reconcileHostFromServer();
+    if (restored) showToast("↺ Restored live scoreboard — scores survived the refresh!", "success");
     panel.classList.remove("hidden");
     btn.innerHTML = `<span>✕</span><span>Close Live Host Scoreboard</span>`;
     renderHostConsole();
@@ -2120,6 +2344,7 @@ async function toggleHostConsole() {
 }
 
 function hostAwardPoints(teamIdx, delta, actionLabel, isPounce = false) {
+  syncHostEvent(teamIdx, delta, isPounce);
   HOST_STATE.teams[teamIdx].score += delta;
   if (isPounce) {
     HOST_STATE.pouncedThisQ[teamIdx] = delta > 0 ? "HIT" : "MISS";
@@ -2165,11 +2390,68 @@ function hostUndoLast() {
   if (!last) return;
   HOST_STATE.teams[last.teamIdx].score -= last.delta;
   if (last.isPounce) delete HOST_STATE.pouncedThisQ[last.teamIdx];
+  if (HOST_STATE.sessionId) {
+    fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/undo`, { method: "POST" }).catch(() => {});
+  }
   renderHostConsole();
 }
 
 function hostRenameTeam(idx, newName) {
-  HOST_STATE.teams[idx].name = newName || `Team ${idx + 1}`;
+  const oldName = HOST_STATE.teams[idx].name;
+  const clean = (newName || "").trim() || `Team ${idx + 1}`;
+  HOST_STATE.teams[idx].name = clean;
+  if (HOST_STATE.sessionId && clean !== oldName) {
+    fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/teams/rename`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_name: oldName, new_name: clean }),
+    }).catch(() => {});
+  }
+  persistHostState();
+}
+
+function hostAddTeam() {
+  const name = window.prompt("New team name:", `Team ${HOST_STATE.teams.length + 1}`);
+  if (!name || !name.trim()) return;
+  HOST_STATE.teams.push({ name: name.trim(), score: 0 });
+  if (HOST_STATE.sessionId) {
+    fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/teams`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_name: name.trim() }),
+    }).catch(() => {});
+  }
+  showToast(`Added team "${name.trim()}".`, "success");
+  renderHostConsole();
+}
+
+function hostExportStandings() {
+  if (HOST_STATE.sessionId) {
+    window.open(`/api/shownight/sessions/${HOST_STATE.sessionId}/standings.csv`, "_blank");
+    return;
+  }
+  const rows = [["rank", "team", "score"]];
+  [...HOST_STATE.teams].sort((a, b) => b.score - a.score).forEach((t, i) => rows.push([i + 1, t.name, t.score]));
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "crucible-standings.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function hostResetNight() {
+  if (!window.confirm("Start a fresh night? All current scores will be zeroed (the old session stays in Show-Night history).")) return;
+  stopHostTimer();
+  HOST_STATE.teams.forEach((t) => (t.score = 0));
+  HOST_STATE.history = [];
+  HOST_STATE.currentQIdx = 0;
+  HOST_STATE.directTeamIdx = 0;
+  HOST_STATE.bouncePointerIdx = 0;
+  HOST_STATE.pouncedThisQ = {};
+  HOST_STATE.sessionId = null;
+  persistHostState();
+  ensureHostSession().then(() => renderHostConsole());
 }
 
 function renderHostConsole() {
@@ -2198,6 +2480,9 @@ function renderHostConsole() {
         <button onclick="startHostTimer(15)" class="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 text-[11px] font-semibold text-indigo-200 border border-indigo-700/50">⏱ 15s Bounce</button>
         <button onclick="stopHostTimer()" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700">⏹</button>
         <button onclick="hostUndoLast()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 border border-slate-700">↶ Undo</button>
+        <button onclick="hostAddTeam()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-emerald-300 border border-slate-700">＋ Team</button>
+        <button onclick="hostExportStandings()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-cyan-300 border border-slate-700">⬇ Standings</button>
+        <button onclick="hostResetNight()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 border border-slate-700">↺ Reset Night</button>
         <button onclick="hostNextQuestion(-1)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 border border-slate-700">← Prev Q</button>
         <button onclick="hostNextQuestion(1)" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-bold text-white">Next Q &amp; Rotate Direct →</button>
       </div>
@@ -2305,6 +2590,7 @@ function renderHostConsole() {
       </div>
     </div>
   `;
+  persistHostState();
 }
 
 // ============================================================================
@@ -2582,6 +2868,87 @@ function loadSamplePrelimsSheet() {
       `Team Gamma: ${target.split(" ").pop()}\n` +
       `Team Delta: Unrelated Guess`;
   }
+}
+
+let LAST_MERIT_RESULT = null;
+
+function loadSampleMeritPaper() {
+  const teams = ["Team IIT-M", "Team NITK", "Team RVCE", "Team BITS", "Team PES", "Team BMS"];
+  const paper = [
+    { target_answer: "Mary Shelley", submissions_text: null },
+    { target_answer: "Stanley Kubrick", submissions_text: null },
+    { target_answer: "Kintsugi", is_tiebreaker: true, submissions_text: null },
+  ];
+  const answers = {
+    0: ["Mary Shelley", "Mary Shelly", "Mary Godwin", "Shelley", "Percy Shelley", "Bram Stoker"],
+    1: ["Kubrick", "Stanley Kubrick", "Alfred Hitchcock", "Kubrick", "Stanley Kubric", "Spielberg"],
+    2: ["Kintsugi", "Kintsugi", "Wabi-sabi", "Kintsugi", "Mosaic", "Kintsugi"],
+  };
+  paper.forEach((q, qi) => {
+    q.submissions_text = teams.map((t, i) => `${t}: ${answers[qi][i]}`).join("\n");
+  });
+  document.getElementById("merit-paper-input").value = JSON.stringify(paper, null, 2);
+  showToast("Sample 3-question paper loaded (Q3 is the tiebreaker). Hit Build Merit List.", "info");
+}
+
+async function runMeritBuilder() {
+  const raw = (document.getElementById("merit-paper-input")?.value || "").trim();
+  const out = document.getElementById("merit-results-output");
+  let questions;
+  try {
+    questions = JSON.parse(raw);
+    if (!Array.isArray(questions) || !questions.length) throw new Error("Expected a non-empty JSON array.");
+  } catch (e) {
+    showToast(`Merit paper must be a JSON array: ${e.message}`, "error");
+    return;
+  }
+  const cutoff = parseInt(document.getElementById("merit-cutoff-n")?.value || "", 10);
+  const res = await fetch("/api/prelims/merit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      questions,
+      cutoff_top_n: Number.isFinite(cutoff) && cutoff > 0 ? cutoff : null,
+      title: `${CURRENT_ROUND_NAME} — Prelims Merit List`,
+    }),
+  });
+  const data = await res.json();
+  LAST_MERIT_RESULT = data;
+  const rows = (data.merit_list || [])
+    .map(
+      (r) => `<tr class="border-b border-slate-800 ${r.qualified ? "" : "opacity-50"}">
+        <td class="py-1.5 pr-2 font-mono-code">${r.rank}</td>
+        <td class="py-1.5 pr-2 font-bold ${r.qualified ? "text-emerald-300" : "text-slate-200"}">${escapeHtml(r.team)}</td>
+        <td class="py-1.5 pr-2 font-mono-code">${r.score}</td>
+        <td class="py-1.5 pr-2 font-mono-code">${r.correct}/${data.total_questions}</td>
+        <td class="py-1.5 pr-2 font-mono-code">${r.tiebreaker_score}</td>
+        <td class="py-1.5">${r.qualified ? "✅ Finals" : "—"}</td></tr>`
+    )
+    .join("");
+  const notes = data.discrimination_notes || {};
+  out.innerHTML = `
+    <div class="text-xs text-slate-300 mb-2">Qualified for finals: <strong class="text-emerald-300">${escapeHtml(
+      (data.qualified_teams || []).join(", ") || "none"
+    )}</strong>
+    ${(notes.brutal_questions || []).length ? `<span class="text-rose-300">· Brutal Qs (&lt;20% pass): ${notes.brutal_questions.join(", ")}</span>` : ""}
+    ${(notes.gift_questions || []).length ? `<span class="text-amber-300">· Gift Qs (&gt;90% pass): ${notes.gift_questions.join(", ")}</span>` : ""}</div>
+    <table class="w-full text-xs text-slate-200"><thead><tr class="text-left text-slate-400 border-b border-slate-700">
+      <th class="py-1.5 pr-2">#</th><th class="py-1.5 pr-2">Team</th><th class="py-1.5 pr-2">Score</th><th class="py-1.5 pr-2">Correct</th><th class="py-1.5 pr-2">Tie-break</th><th class="py-1.5">Cutoff</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  showToast(`Merit list built: ${(data.qualified_teams || []).length} team(s) qualify for finals.`, "success");
+}
+
+function downloadMeritExport(kind) {
+  if (!LAST_MERIT_RESULT) {
+    showToast("Build a merit list first.", "warning");
+    return;
+  }
+  const content = kind === "csv" ? LAST_MERIT_RESULT.csv : LAST_MERIT_RESULT.markdown;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content || ""], { type: kind === "csv" ? "text/csv" : "text/markdown" }));
+  a.download = `prelims-merit.${kind === "csv" ? "csv" : "md"}`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 async function runPrelimsBatchGrader() {
@@ -3156,6 +3523,33 @@ async function exportFullWorkspaceJson() {
   } catch (e) {
     showToast("Workspace export failed.", "error");
   }
+}
+
+function handleSetCsvImport(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const res = await fetch("/api/sets/import/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, csv_text: reader.result }),
+      });
+      const data = await res.json();
+      const errCount = (data.errors || []).length;
+      showToast(
+        `CSV import: ${data.imported} added, ${data.skipped_duplicates || 0} duplicate(s) skipped${errCount ? `, ${errCount} bad row(s) (see console)` : ""}.`,
+        data.imported ? "success" : "warning"
+      );
+      if (errCount) console.warn("CSV import row errors:", data.errors);
+      await loadRoundSet();
+    } catch (e) {
+      showToast("CSV import failed.", "error");
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = "";
 }
 
 function handleWorkspaceImportFile(event) {

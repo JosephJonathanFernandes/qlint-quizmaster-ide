@@ -718,6 +718,16 @@
             <a id="link-export-pptx" href="/api/sets/export/pptx" class="px-3.5 py-2.5 rounded-xl bg-orange-950/70 hover:bg-orange-900/80 text-orange-200 border border-orange-700/50 text-xs font-bold transition flex items-center gap-1.5">
               <span>📊</span><span>Export .PPTX</span>
             </a>
+            <a id="link-export-csv" href="/api/sets/export/csv" title="Spreadsheet CSV of this round (Excel/Sheets-ready)" class="px-3.5 py-2.5 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-200 border border-emerald-700/50 text-xs font-bold transition flex items-center gap-1.5">
+              <span>⬇</span><span>CSV</span>
+            </a>
+            <a id="link-export-anki" href="/api/sets/export/anki" title="Anki revision deck (import via File > Import in Anki)" class="px-3.5 py-2.5 rounded-xl bg-sky-950/70 hover:bg-sky-900/80 text-sky-200 border border-sky-700/50 text-xs font-bold transition flex items-center gap-1.5">
+              <span>🃏</span><span>Anki</span>
+            </a>
+            <label title="Import a spreadsheet CSV (question,answer,category,...) into the active round" class="cursor-pointer px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-1.5">
+              <span>⬆</span><span>Import CSV</span>
+              <input type="file" accept=".csv,text/csv" onchange="handleSetCsvImport(event)" class="hidden" />
+            </label>
             <button onclick="togglePrelimsGrader()" class="px-3.5 py-2.5 rounded-xl bg-cyan-950/70 hover:bg-cyan-900/80 text-cyan-200 border border-cyan-700/50 text-xs font-bold transition">
               📝 Fuzzy Sheet Grader
             </button>
@@ -737,6 +747,12 @@
             <select id="round-selector-dropdown" onchange="switchActiveRound(this.value)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-semibold text-white focus:border-indigo-500 focus:outline-none">
               <option value="KQA Open Finals — Round 1">KQA Open Finals — Round 1</option>
             </select>
+            <select id="round-reorder-strategy" title="Reorder questions: shuffle, or sort into a difficulty arc by workability" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-300 focus:border-indigo-500 focus:outline-none">
+              <option value="random">🔀 Shuffle</option>
+              <option value="easy_to_hard">📈 Easy → Hard</option>
+              <option value="hard_to_easy">📉 Hard → Easy</option>
+            </select>
+            <button onclick="reorderCurrentRound(document.getElementById('round-reorder-strategy').value)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-indigo-300 border border-slate-700 transition">Apply Order</button>
           </div>
           <div class="flex items-center gap-2">
             <input id="new-round-name-input" type="text" placeholder="New round name (e.g. Written Prelims Set A)..." class="w-56 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" />
@@ -771,6 +787,26 @@
             </button>
           </div>
           <div id="grader-results-output"></div>
+
+          <div class="border-t border-slate-800 mt-5 pt-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div>
+                <h4 class="text-sm font-bold text-cyan-200">🏅 Full-Paper Merit List &amp; Finals Cutoff</h4>
+                <p class="text-[11px] text-slate-400">Paste a JSON array of questions — each with <code class="text-indigo-300">target_answer</code> and a <code class="text-indigo-300">submissions_text</code> sheet (<code>Team: Answer</code> per line). Set <code class="text-indigo-300">is_tiebreaker: true</code> on separator questions. Teams are ranked total → tiebreaker → correct count, with a top-N finals cutoff.</p>
+              </div>
+              <button onclick="loadSampleMeritPaper()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 border border-slate-700">Load Sample Paper</button>
+            </div>
+            <textarea id="merit-paper-input" rows="6" placeholder='[{"target_answer":"Mary Shelley","submissions_text":"Team A: Mary Shelly\nTeam B: Percy Shelley"},{"target_answer":"Kintsugi","is_tiebreaker":true,"submissions_text":"Team A: Kintsugi\nTeam B: Kintsugi"}]' class="w-full bg-slate-900/90 border border-slate-700 rounded-xl p-3 text-xs font-mono-code text-slate-200 mb-3 focus:border-cyan-500 focus:outline-none"></textarea>
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+              <label class="text-[11px] text-slate-400">Finals cutoff (top N teams):
+                <input id="merit-cutoff-n" type="number" min="1" value="4" class="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 ml-1" />
+              </label>
+              <button onclick="runMeritBuilder()" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white shadow">🏅 Build Merit List</button>
+              <button onclick="downloadMeritExport('csv')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 border border-slate-700">⬇ Merit CSV</button>
+              <button onclick="downloadMeritExport('markdown')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-cyan-300 border border-slate-700">⬇ Merit MD</button>
+            </div>
+            <div id="merit-results-output"></div>
+          </div>
         </div>
 
         <!-- LIVE POUNCE / BOUNCE HOST SCOREBOARD CONSOLE -->
@@ -795,6 +831,9 @@
             <button onclick="toggleBulkImporter()" class="px-3.5 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 text-purple-200 border border-purple-500/40 text-xs font-bold transition">
               📥 Bulk Import Quiz Set
             </button>
+            <a href="/api/archive/export/csv" title="Download the whole angle-indexed archive as CSV" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center">
+              ⬇ Archive CSV
+            </a>
             <input id="archive-search-input" type="text" oninput="loadArchiveList()" placeholder="Search entity (e.g. Mary Shelley, Kubrick, Turing) or angle (e.g. calcified, lenses)..." class="w-72 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" />
             <button onclick="loadArchiveList()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
               Search

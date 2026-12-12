@@ -48,6 +48,13 @@ flowchart LR
 - **🎯 Live Pounce Playtest Simulator:** Playtest clue-by-clue (`+10/-5` Pounce vs. `+10/0` Bounce) against Gemini & Groq.
 - **🕸 2-Hop Connect Builder & 📜 List-It / Bidding Round Verifier:** Wikidata graph connects with SVG topology + finite-list cardinality & boundary arbitration.
 - **📋 Multi-Round Compiler, Host Scoreboard & Exporters:** Cross-question spoiler detection, batch round linting, pacing SVG curve, **🖨 Printable Prelims PDF / Master Answer Key**, **📝 Fuzzy Prelims Sheet Grader**, **🏆 Live Host Scoreboard with 30s/15s Web Audio Buzzer Timer**, **🎬 Standalone Projector HTML Slide Deck**, and **💾/📂 Portable Workspace JSON Backup/Restore**.
+- **🌙 Show-Night Live Scoring Engine (v1.1):** The host console now persists to a backend SQLite session on *every* award — a mid-final browser refresh or server restart restores teams, scores, current question, and audit log instead of zeroing the night. Includes undo, mid-game team add/rename (events re-pointed), tie-broken standings (score → hits → pounce hits, competition ranking), per-question crack reports, and one-click **Standings CSV / Results Markdown** export. Sessions ride along in Workspace JSON backup/restore.
+- **⇄ Spreadsheet & Anki Interchange (v1.1):** Export any round or the full archive to **CSV** (Excel/Sheets-ready), import a co-setter's spreadsheet CSV back into a round with duplicate detection and per-row error reporting (human headers like `Question,Answer` accepted), and export a round as an **Anki TSV revision deck** (front = question, back = answer + funda, category tags).
+- **💾 Setter Draft Autosave (v1.1):** Linter inputs (question, answer, aliases, style, mode) autosave to `localStorage` on every keystroke and are restored on reload — a crashed tab never eats an unwritten funda.
+- **🧹 Round Integrity Audit (v1.2):** Beyond cross-question spoilers, every round is now scanned for **duplicate target answers**, **near-duplicate prompts** (Jaccard ≥60%), a **difficulty arc** verdict (front-loaded / flat / well-built, by workability thirds), and a **runtime estimate** (spoken reading time + reveal allowance) — shown as warning banners and chips in the Round Compiler.
+- **🔀 Reorder & Archive Pull (v1.2):** Shuffle a round (seeded, reproducible), or sort it **Easy → Hard / Hard → Easy** by workability in one click. Archive cards gained **＋ Add to Round**, backed by a pull endpoint that skips answers/texts already in the round.
+- **🏅 Prelims Merit List & Finals Cutoff (v1.2):** Grade a whole written paper (the established `Team: Answer` sheets, per question) into a defensible merit list — tie-break ladder total → tiebreaker-question score → correct count — with top-N / minimum-score finals cutoffs, per-question discrimination stats (brutal <20% / gift >90% pass rates), and one-click **Merit CSV / Markdown** export.
+- **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **📊 CSE Academic Evaluation Suite:** 5-case empirical benchmark with 1-click **IEEE/ACM LaTeX Table** and **CSV** export.
 
 ---
@@ -73,7 +80,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`19/19` Passing)
+## Automated Tests (`34/34` Passing)
 
 ```powershell
 pytest -v

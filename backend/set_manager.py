@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import html
 import json
+import random
 import re
 import sqlite3
+from collections import defaultdict
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 DB_PATH = Path(__file__).resolve().parent / "quiz_archive.sqlite3"
 
@@ -204,6 +206,40 @@ class QuizSetManager:
             )
             conn.commit()
 
+    def reorder_set(
+        self, set_name: str, strategy: str = "random", seed: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Reassign question positions: random (optional seed) | easy_to_hard | hard_to_easy.
+
+        Workability is the crackability proxy: high workability = cracks early =
+        easier. ``easy_to_hard`` therefore sorts descending workability.
+        """
+        items = self.get_set_questions(set_name)
+        if strategy == "easy_to_hard":
+            items.sort(key=lambda q: (-q["workability_score"], q["target_answer"].lower()))
+        elif strategy == "hard_to_easy":
+            items.sort(key=lambda q: (q["workability_score"], q["target_answer"].lower()))
+        elif strategy == "random":
+            random.Random(seed).shuffle(items)
+        else:
+            raise ValueError(f"Unknown reorder strategy: {strategy!r}")
+        with sqlite3.connect(self.db_path) as conn:
+            for pos, item in enumerate(items, start=1):
+                conn.execute(
+                    "UPDATE set_questions SET position = ? WHERE id = ?", (pos, item["id"])
+                )
+            conn.commit()
+        return {
+            "set_name": set_name,
+            "strategy": strategy,
+            "reordered": len(items),
+            "order": [
+                {"position": i + 1, "target_answer": q["target_answer"],
+                 "workability_score": q["workability_score"]}
+                for i, q in enumerate(items)
+            ],
+        }
+
     def analyze_set(self, set_name: str = "KQA Open Finals — Round 1") -> Dict[str, Any]:
         """Compute round-level analytics: pacing curve, domain balance, and cross-question spoiler leaks."""
         items = self.get_set_questions(set_name)
@@ -212,8 +248,13 @@ class QuizSetManager:
                 "set_name": set_name,
                 "total_questions": 0,
                 "avg_quality_score": 0,
+                "avg_workability_score": 0,
                 "category_distribution": {},
                 "cross_question_spoilers": [],
+                "duplicate_answers": [],
+                "near_duplicate_questions": [],
+                "difficulty_arc": {},
+                "runtime_estimate": {},
                 "pacing_verdict": "Empty set — add questions from the Setter Linter IDE.",
                 "questions": [],
             }
@@ -268,6 +309,75 @@ class QuizSetManager:
         else:
             pacing = f"Needs Calibration: Average quality is {avg_q}/100. Polish lower-scoring questions in the Linter IDE."
 
+        # 4. Round integrity: duplicate answers + near-duplicate prompts.
+        #    (Cross-spoiler scan catches A leaking into B; these catch the
+        #    setter accidentally asking the same thing twice.)
+        by_answer: Dict[str, List[int]] = defaultdict(list)
+        for idx, item in enumerate(items, start=1):
+            by_answer[item["target_answer"].strip().lower()].append(idx)
+        duplicate_answers = [
+            {
+                "target_answer": items[positions[0] - 1]["target_answer"],
+                "positions": positions,
+                "warning": f"Answer '{items[positions[0] - 1]['target_answer']}' is the target of "
+                           f"Q{' & Q'.join(str(p) for p in positions)} — teams will pattern-match the repeat.",
+            }
+            for ans, positions in sorted(by_answer.items())
+            if len(positions) >= 2
+        ]
+
+        def _tokens(text: str) -> set:
+            return {
+                t for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+                if len(t) >= 3 and t not in {"identify", "which", "what", "this", "that", "with", "from", "the"}
+            }
+
+        token_sets = [_tokens(i["question_text"]) for i in items]
+        near_duplicates: List[Dict[str, Any]] = []
+        for a in range(len(items)):
+            for b in range(a + 1, len(items)):
+                union = token_sets[a] | token_sets[b]
+                if not union:
+                    continue
+                sim = len(token_sets[a] & token_sets[b]) / len(union)
+                if sim >= 0.6:
+                    near_duplicates.append({
+                        "positions": [a + 1, b + 1],
+                        "similarity_pct": round(sim * 100, 1),
+                        "warning": f"Q{a + 1} and Q{b + 1} prompts are {round(sim * 100)}% lexically "
+                                   "identical — likely the same question twice.",
+                    })
+
+        # 5. Difficulty arc (opener / middle / closer workability thirds)
+        #    and a show-runtime estimate (spoken read ~150 wpm + reveal time).
+        works = [i["workability_score"] for i in items]
+        n = len(works)
+        third = max(1, n // 3)
+        arc = {
+            "opener_avg_workability": round(sum(works[:third]) / third, 1),
+            "middle_avg_workability": round(sum(works[third:2 * third]) / max(1, len(works[third:2 * third])), 1) if n >= 3 else None,
+            "closer_avg_workability": round(sum(works[2 * third:]) / max(1, len(works[2 * third:])), 1) if n >= 3 else None,
+        }
+        if n >= 3 and arc["middle_avg_workability"] is not None and arc["closer_avg_workability"] is not None:
+            if arc["opener_avg_workability"] < arc["closer_avg_workability"] - 5:
+                arc["verdict"] = "FRONT-LOADED: the opener is harder than the closer — swap in an accessible opener."
+            elif arc["closer_avg_workability"] < arc["opener_avg_workability"] - 5:
+                arc["verdict"] = "WELL-BUILT ARC: accessible opener ramping to a harder closer."
+            else:
+                arc["verdict"] = "FLAT ARC: difficulty barely moves across the round — consider reordering."
+        else:
+            arc["verdict"] = "Add more questions for a meaningful difficulty arc."
+
+        read_seconds = sum(len((i["question_text"] or "").split()) / 150 * 60 for i in items)
+        reveal_seconds = 25 * n  # answer reveal + funda aside per question
+        runtime = {
+            "questions": n,
+            "words_total": sum(len((i["question_text"] or "").split()) for i in items),
+            "reading_minutes": round(read_seconds / 60, 1),
+            "reveal_minutes": round(reveal_seconds / 60, 1),
+            "estimated_show_minutes": round((read_seconds + reveal_seconds) / 60, 1),
+        }
+
         from backend.floor_rescue import audit_cultural_and_era_diversity
 
         return {
@@ -278,6 +388,10 @@ class QuizSetManager:
             "category_distribution": cat_counts,
             "diversity_audit": audit_cultural_and_era_diversity(items),
             "cross_question_spoilers": spoilers,
+            "duplicate_answers": duplicate_answers,
+            "near_duplicate_questions": near_duplicates,
+            "difficulty_arc": arc,
+            "runtime_estimate": runtime,
             "pacing_verdict": pacing,
             "questions": items,
         }

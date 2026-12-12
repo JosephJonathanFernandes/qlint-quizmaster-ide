@@ -1,0 +1,374 @@
+"""Show-Night Engine: persistent live-quiz scoring sessions for the quizmaster's stage.
+
+The setter IDE already lints questions; this module owns the *night itself* —
+team rosters, every pounce/bounce/direct award as an auditable event row,
+undo, tie-broken standings, per-question crack statistics, and exportable
+results. State lives in SQLite so a browser refresh (or a laptop restart)
+three rounds into a final cannot wipe the scoreboard.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+DB_PATH = Path(__file__).resolve().parent / "show_night.sqlite3"
+
+# Canonical scoring actions. MANUAL carries a caller-supplied delta
+# (e.g. +5 for a part-answer in a List-It, -10 for an unbounded-negatives round).
+ACTION_DELTAS: Dict[str, int] = {
+    "POUNCE_HIT": 10,
+    "POUNCE_MISS": -5,
+    "BOUNCE_HIT": 10,
+    "DIRECT_HIT": 10,
+    "PASS": 0,
+    "MANUAL": 0,
+}
+POUNCE_ACTIONS = ("POUNCE_HIT", "POUNCE_MISS")
+HIT_ACTIONS = ("POUNCE_HIT", "BOUNCE_HIT", "DIRECT_HIT")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ShowNightEngine:
+    def __init__(self, db_path: Path = DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        self._init_db()
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS show_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    set_name TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'LIVE',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS show_teams (
+                    session_id INTEGER NOT NULL,
+                    team_name TEXT NOT NULL,
+                    seed_order INTEGER NOT NULL,
+                    PRIMARY KEY (session_id, team_name)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS show_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL,
+                    team_name TEXT NOT NULL,
+                    question_pos INTEGER NOT NULL DEFAULT 1,
+                    action TEXT NOT NULL,
+                    delta INTEGER NOT NULL,
+                    note TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    # ------------------------------------------------------------------ CRUD
+    def create_session(self, set_name: str, title: str, teams: List[str]) -> Dict[str, Any]:
+        roster = [t.strip() for t in teams if t and t.strip()]
+        if not roster:
+            roster = [f"Team {i + 1}" for i in range(6)]
+        # Deduplicate while preserving order.
+        seen: set[str] = set()
+        roster = [t for t in roster if not (t.lower() in seen or seen.add(t.lower()))]
+        with self._conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO show_sessions (set_name, title, status, created_at) VALUES (?, ?, 'LIVE', ?)",
+                (set_name or "Untitled Round", title or set_name or "Live Night", _now()),
+            )
+            sid = cur.lastrowid
+            conn.executemany(
+                "INSERT INTO show_teams (session_id, team_name, seed_order) VALUES (?, ?, ?)",
+                [(sid, name, i) for i, name in enumerate(roster)],
+            )
+            conn.commit()
+        return self.get_session(sid)
+
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM show_sessions ORDER BY id DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_session(self, session_id: int) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM show_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            teams = [
+                r["team_name"]
+                for r in conn.execute(
+                    "SELECT team_name FROM show_teams WHERE session_id = ? ORDER BY seed_order",
+                    (session_id,),
+                ).fetchall()
+            ]
+            events = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM show_events WHERE session_id = ? ORDER BY id ASC",
+                    (session_id,),
+                ).fetchall()
+            ]
+        session = dict(row)
+        session["teams"] = teams
+        session["events"] = events
+        session["standings"] = self._standings(session_id, teams, events)
+        session["question_stats"] = self._question_stats(events)
+        return session
+
+    def add_team(self, session_id: int, team_name: str) -> Optional[Dict[str, Any]]:
+        name = (team_name or "").strip()
+        if not name:
+            return self.get_session(session_id)
+        with self._conn() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM show_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+            if exists is None:
+                return None
+            nxt = conn.execute(
+                "SELECT COALESCE(MAX(seed_order), -1) + 1 FROM show_teams WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT OR IGNORE INTO show_teams (session_id, team_name, seed_order) VALUES (?, ?, ?)",
+                (session_id, name, nxt),
+            )
+            conn.commit()
+        return self.get_session(session_id)
+
+    def rename_team(self, session_id: int, old_name: str, new_name: str) -> Optional[Dict[str, Any]]:
+        """Rename a roster team and retroactively re-point its events (standings stay intact)."""
+        new = (new_name or "").strip()
+        if not new or new == old_name:
+            return self.get_session(session_id)
+        with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM show_sessions WHERE id = ?", (session_id,)
+            ).fetchone() is None:
+                return None
+            conn.execute(
+                "UPDATE show_teams SET team_name = ? WHERE session_id = ? AND team_name = ?",
+                (new, session_id, old_name),
+            )
+            conn.execute(
+                "UPDATE show_events SET team_name = ? WHERE session_id = ? AND team_name = ?",
+                (new, session_id, old_name),
+            )
+            conn.commit()
+        return self.get_session(session_id)
+
+    def close_session(self, session_id: int) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE show_sessions SET status = 'CLOSED' WHERE id = ?", (session_id,)
+            )
+            conn.commit()
+        return self.get_session(session_id)
+
+    # --------------------------------------------------------------- events
+    def record_event(
+        self,
+        session_id: int,
+        team_name: str,
+        question_pos: int,
+        action: str,
+        delta: Optional[int] = None,
+        note: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        action = (action or "").strip().upper()
+        if action not in ACTION_DELTAS:
+            raise ValueError(f"Unknown scoring action: {action!r}. Valid: {sorted(ACTION_DELTAS)}")
+        applied = ACTION_DELTAS[action] if delta is None else int(delta)
+        with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM show_sessions WHERE id = ?", (session_id,)
+            ).fetchone() is None:
+                return None
+            # Auto-register late teams (host typed a new name mid-round).
+            nxt = conn.execute(
+                "SELECT COALESCE(MAX(seed_order), -1) + 1 FROM show_teams WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT OR IGNORE INTO show_teams (session_id, team_name, seed_order) VALUES (?, ?, ?)",
+                (session_id, team_name, nxt),
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO show_events (session_id, team_name, question_pos, action, delta, note, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (session_id, team_name, max(1, int(question_pos)), action, applied, note or "", _now()),
+            )
+            event_id = cur.lastrowid
+            conn.commit()
+        return {
+            "id": event_id,
+            "session_id": session_id,
+            "team_name": team_name,
+            "question_pos": max(1, int(question_pos)),
+            "action": action,
+            "delta": applied,
+            "note": note or "",
+        }
+
+    def undo_last(self, session_id: int) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM show_events WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM show_events WHERE id = ?", (row["id"],))
+            conn.commit()
+        return dict(row)
+
+    # ------------------------------------------------------------ analytics
+    @staticmethod
+    def _standings(
+        session_id: int, teams: List[str], events: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        agg: Dict[str, Dict[str, Any]] = {
+            t: {
+                "team_name": t,
+                "session_id": session_id,
+                "score": 0,
+                "hits": 0,
+                "pounce_attempts": 0,
+                "pounce_hits": 0,
+                "events": 0,
+            }
+            for t in teams
+        }
+        for ev in events:
+            a = agg.setdefault(
+                ev["team_name"],
+                {
+                    "team_name": ev["team_name"],
+                    "session_id": session_id,
+                    "score": 0,
+                    "hits": 0,
+                    "pounce_attempts": 0,
+                    "pounce_hits": 0,
+                    "events": 0,
+                },
+            )
+            a["score"] += int(ev["delta"])
+            a["events"] += 1
+            if ev["action"] in HIT_ACTIONS:
+                a["hits"] += 1
+            if ev["action"] in POUNCE_ACTIONS:
+                a["pounce_attempts"] += 1
+            if ev["action"] == "POUNCE_HIT":
+                a["pounce_hits"] += 1
+        rows = list(agg.values())
+        for r in rows:
+            r["pounce_accuracy_pct"] = (
+                round(100.0 * r["pounce_hits"] / r["pounce_attempts"], 1)
+                if r["pounce_attempts"]
+                else 0.0
+            )
+        # Tie-break: score, then total hits, then pounce hits, then name.
+        rows.sort(
+            key=lambda r: (-r["score"], -r["hits"], -r["pounce_hits"], r["team_name"].lower())
+        )
+        # Competition ranking ("1224"): equal score+hits+pounce_hits share a rank.
+        prev_key: Optional[tuple] = None
+        prev_rank = 0
+        for i, r in enumerate(rows):
+            key = (r["score"], r["hits"], r["pounce_hits"])
+            r["rank"] = prev_rank if key == prev_key else i + 1
+            prev_key, prev_rank = key, r["rank"]
+        return rows
+
+    @staticmethod
+    def _question_stats(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        by_pos: Dict[int, Dict[str, Any]] = {}
+        for ev in events:
+            s = by_pos.setdefault(
+                int(ev["question_pos"]),
+                {"question_pos": int(ev["question_pos"]), "attempts": 0, "hits": 0,
+                 "pounce_misses": 0, "cracked": False, "scoring_teams": []},
+            )
+            if ev["action"] in HIT_ACTIONS or ev["action"] in POUNCE_ACTIONS:
+                s["attempts"] += 1
+            if ev["action"] in HIT_ACTIONS:
+                s["hits"] += 1
+                s["cracked"] = True
+                if ev["team_name"] not in s["scoring_teams"]:
+                    s["scoring_teams"].append(ev["team_name"])
+            if ev["action"] == "POUNCE_MISS":
+                s["pounce_misses"] += 1
+        return [by_pos[k] for k in sorted(by_pos)]
+
+    def standings_csv(self, session_id: int) -> Optional[str]:
+        session = self.get_session(session_id)
+        if session is None:
+            return None
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["rank", "team", "score", "hits", "pounce_hits", "pounce_attempts", "pounce_accuracy_pct"])
+        for r in session["standings"]:
+            w.writerow([r["rank"], r["team_name"], r["score"], r["hits"],
+                        r["pounce_hits"], r["pounce_attempts"], r["pounce_accuracy_pct"]])
+        return buf.getvalue()
+
+    def results_markdown(self, session_id: int) -> Optional[str]:
+        session = self.get_session(session_id)
+        if session is None:
+            return None
+        lines = [
+            f"# {session['title']} — Show Results",
+            "",
+            f"- **Round set:** {session['set_name']}",
+            f"- **Status:** {session['status']}",
+            f"- **Scoring events:** {len(session['events'])}",
+            "",
+            "| Rank | Team | Score | Hits | Pounce (H/A) | Pounce % |",
+            "|---:|---|---:|---:|---:|---:|",
+        ]
+        for r in session["standings"]:
+            lines.append(
+                f"| {r['rank']} | **{r['team_name']}** | {r['score']} | {r['hits']} "
+                f"| {r['pounce_hits']}/{r['pounce_attempts']} | {r['pounce_accuracy_pct']}% |"
+            )
+        stats = session["question_stats"]
+        if stats:
+            lines += ["", "## Per-Question Crack Report", "",
+                      "| Q | Attempts | Hits | Pounce Misses | Cracked | Scoring Teams |",
+                      "|---:|---:|---:|---:|---|---|"]
+            for s in stats:
+                lines.append(
+                    f"| {s['question_pos']} | {s['attempts']} | {s['hits']} | {s['pounce_misses']} "
+                    f"| {'YES' if s['cracked'] else 'no'} | {', '.join(s['scoring_teams']) or '—'} |"
+                )
+        return "\n".join(lines) + "\n"
+
+
+show_night = ShowNightEngine()
