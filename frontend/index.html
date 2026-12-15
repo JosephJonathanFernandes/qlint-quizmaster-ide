@@ -758,6 +758,8 @@
             <button onclick="reorderCurrentRound(document.getElementById('round-reorder-strategy').value)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-indigo-300 border border-slate-700 transition">Apply Order</button>
             <button onclick="renameCurrentRound()" title="Rename the active round" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 border border-slate-700 transition">✏️ Rename</button>
             <button onclick="deleteCurrentRound()" title="Delete the active round and its questions" class="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-[11px] font-semibold text-rose-300 border border-rose-700/50 transition">🗑 Delete Round</button>
+            <button onclick="cloneCurrentRound()" title="Copy this round (questions, order, scores) under a new name — e.g. Prelims Set A → B" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 border border-slate-700 transition">⧉ Clone</button>
+            <button onclick="undoDeleteFromRound()" title="Restore the most recently deleted question in this round" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-amber-300 border border-slate-700 transition">↶ Undo Delete</button>
           </div>
           <div class="flex items-center gap-2">
             <input id="new-round-name-input" type="text" placeholder="New round name (e.g. Written Prelims Set A)..." class="w-56 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" />
@@ -839,6 +841,9 @@
             <a href="/api/archive/export/csv" title="Download the whole angle-indexed archive as CSV" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center">
               ⬇ Archive CSV
             </a>
+            <button onclick="loadRandomArchiveQuestion()" title="Draw a random archive question straight into the Linter IDE" class="px-3.5 py-2 rounded-xl bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/50 text-xs font-bold transition">
+              🎲 Random Q → Linter
+            </button>
             <input id="archive-search-input" type="text" oninput="loadArchiveList()" placeholder="Search entity (e.g. Mary Shelley, Kubrick, Turing) or angle (e.g. calcified, lenses)..." class="w-72 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none" />
             <button onclick="loadArchiveList()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
               Search

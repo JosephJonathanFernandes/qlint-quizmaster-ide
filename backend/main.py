@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.4.0",
+    version="1.5.0",
 )
 
 app.add_middleware(
@@ -543,6 +543,48 @@ async def build_prelims_merit(payload: MeritPaperPayload) -> Dict[str, Any]:
     merit["csv"] = merit_list_csv(merit)
     merit["markdown"] = merit_list_markdown(merit, title=payload.title)
     return merit
+
+
+class MoveQuestionPayload(BaseModel):
+    direction: str = "up"  # up | down
+
+
+@app.post("/api/sets/questions/{item_id}/move")
+async def move_set_question(item_id: int, payload: MoveQuestionPayload) -> Dict[str, Any]:
+    """Swap a question with its neighbour in the running order."""
+    if payload.direction not in ("up", "down"):
+        return {"status": "error", "detail": "direction must be 'up' or 'down'."}
+    return set_manager.move_question(item_id, payload.direction)
+
+
+class UndoDeletePayload(BaseModel):
+    set_name: Optional[str] = None
+
+
+@app.post("/api/sets/questions/undo-delete")
+async def undo_delete_set_question(payload: UndoDeletePayload) -> Dict[str, Any]:
+    """Restore the most recently deleted round question from the trash stack."""
+    restored = set_manager.undo_delete_question(payload.set_name)
+    if restored is None:
+        return {"status": "nothing_to_undo"}
+    return {"status": "restored", "item": restored}
+
+
+class CloneRoundPayload(BaseModel):
+    source_name: str
+    new_name: str
+
+
+@app.post("/api/sets/clone")
+async def clone_quiz_round(payload: CloneRoundPayload) -> Dict[str, Any]:
+    """Copy a round (questions, order, scores) under a new name — e.g. Prelims Set A → B."""
+    return set_manager.clone_set(payload.source_name, payload.new_name)
+
+
+@app.delete("/api/archive/{item_id}")
+async def delete_archive_question(item_id: str) -> Dict[str, Any]:
+    ok = archive_engine.delete_question(item_id)
+    return {"status": "deleted" if ok else "not_found", "id": item_id}
 
 
 class SetQuestionPatchPayload(BaseModel):

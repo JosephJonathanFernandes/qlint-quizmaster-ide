@@ -419,6 +419,12 @@ class QuizArchiveEngine:
             "most_targeted_answers": top_answers,
         }
 
+    def delete_question(self, item_id: str) -> bool:
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM archive_questions WHERE id = ?", (str(item_id),))
+            conn.commit()
+            return cur.rowcount > 0
+
     def add_question(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         q_id = payload.get("id") or f"USR-2026-{int(math.fabs(hash(payload.get('question_excerpt', ''))) % 900 + 100)}"
         item = {

@@ -1534,6 +1534,11 @@ async function loadArchiveList() {
           )})' title="Pull this archive question into the active round (skipped if its answer is already there)" class="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-[11px] font-semibold text-emerald-200 border border-emerald-700/50 transition">
             ＋ Add to Round
           </button>
+          <button onclick='deleteFromArchive(${JSON.stringify(
+            item.id
+          )})' title="Remove this archive item permanently" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-[11px] font-semibold text-rose-200 border border-rose-700/50 transition">
+            🗑
+          </button>
         </div>
       </div>
     `
@@ -1808,6 +1813,80 @@ function renderRoundIntegrityHtml(data) {
   return warnings + chips;
 }
 
+async function moveSetQuestion(itemId, direction) {
+  const res = await fetch(`/api/sets/questions/${itemId}/move`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ direction }),
+  });
+  const data = await res.json();
+  if (data.status === "moved") {
+    await loadRoundSet();
+  } else if (data.status !== "at_boundary") {
+    showToast(data.detail || "Move failed.", "error");
+  }
+}
+
+async function cloneCurrentRound() {
+  const base = `${CURRENT_ROUND_NAME} (copy)`;
+  const newName = window.prompt("Clone this round as:", base);
+  if (!newName || !newName.trim()) return;
+  const res = await fetch("/api/sets/clone", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_name: CURRENT_ROUND_NAME, new_name: newName.trim() }),
+  });
+  const data = await res.json();
+  if (data.status === "cloned") {
+    CURRENT_ROUND_NAME = data.set_name;
+    showToast(`Cloned ${data.questions_copied} questions into "${data.set_name}".`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Clone failed.", "error");
+  }
+}
+
+async function undoDeleteFromRound() {
+  const res = await fetch("/api/sets/questions/undo-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ set_name: CURRENT_ROUND_NAME }),
+  });
+  const data = await res.json();
+  if (data.status === "restored") {
+    showToast(`Restored "${data.item.target_answer}" to the round.`, "success");
+    await loadRoundSet();
+  } else {
+    showToast("Nothing in the trash for this round.", "warning");
+  }
+}
+
+async function deleteFromArchive(itemId) {
+  if (!window.confirm(`Remove archive item ${itemId}? This cannot be undone.`)) return;
+  const res = await fetch(`/api/archive/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+  const data = await res.json();
+  if (data.status === "deleted") {
+    showToast("Archive item removed.", "success");
+    await loadArchiveList();
+  } else {
+    showToast("Archive item not found.", "error");
+  }
+}
+
+async function loadRandomArchiveQuestion() {
+  const res = await fetch("/api/archive");
+  const data = await res.json();
+  const items = data.items || [];
+  if (!items.length) {
+    showToast("Archive is empty.", "warning");
+    return;
+  }
+  const pick = items[Math.floor(Math.random() * items.length)];
+  switchTab("linter");
+  loadConnectIntoLinter(pick.question_excerpt, pick.target_answer);
+  showToast(`🎲 Random draw: "${pick.target_answer}" (${pick.id})`, "info");
+}
+
 async function editSetQuestion(itemId, currentText, currentAnswer, currentCategory) {
   const question_text = window.prompt("Edit question text:", currentText);
   if (question_text === null) return;
@@ -2032,6 +2111,8 @@ async function loadRoundSet() {
             )}, ${JSON.stringify(
           q.target_answer
         )})' class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[11px] text-slate-200 transition">Edit in IDE</button>
+            <button onclick="moveSetQuestion(${q.id}, 'up')" title="Move earlier in running order" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition">↑</button>
+            <button onclick="moveSetQuestion(${q.id}, 'down')" title="Move later in running order" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition">↓</button>
             <button onclick='editSetQuestion(${q.id}, ${JSON.stringify(
               q.question_text
             )}, ${JSON.stringify(q.target_answer)}, ${JSON.stringify(q.category || "General")})' title="Edit question / answer / category in place" class="px-2.5 py-1 rounded-lg bg-amber-950/60 hover:bg-amber-900 text-[11px] text-amber-200 transition">✏️ Edit</button>
@@ -3078,10 +3159,41 @@ async function runMeritBuilder() {
     )}</strong>
     ${(notes.brutal_questions || []).length ? `<span class="text-rose-300">· Brutal Qs (&lt;20% pass): ${notes.brutal_questions.join(", ")}</span>` : ""}
     ${(notes.gift_questions || []).length ? `<span class="text-amber-300">· Gift Qs (&gt;90% pass): ${notes.gift_questions.join(", ")}</span>` : ""}</div>
+    ${(data.qualified_teams || []).length ? `<button onclick="startFinalsNight()" class="mb-3 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 text-xs font-bold shadow">🌙 Start Finals Night with Qualified Teams</button>` : ""}
     <table class="w-full text-xs text-slate-200"><thead><tr class="text-left text-slate-400 border-b border-slate-700">
       <th class="py-1.5 pr-2">#</th><th class="py-1.5 pr-2">Team</th><th class="py-1.5 pr-2">Score</th><th class="py-1.5 pr-2">Correct</th><th class="py-1.5 pr-2">Tie-break</th><th class="py-1.5">Cutoff</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
   showToast(`Merit list built: ${(data.qualified_teams || []).length} team(s) qualify for finals.`, "success");
+}
+
+async function startFinalsNight() {
+  const teams = LAST_MERIT_RESULT?.qualified_teams || [];
+  if (!teams.length) {
+    showToast("No qualified teams — build a merit list with a cutoff first.", "warning");
+    return;
+  }
+  const res = await fetch("/api/shownight/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      set_name: CURRENT_ROUND_NAME,
+      title: `${CURRENT_ROUND_NAME} — Finals`,
+      teams,
+    }),
+  });
+  const session = await res.json();
+  HOST_STATE.teams = teams.map((name) => ({ name, score: 0 }));
+  HOST_STATE.sessionId = session.id || null;
+  HOST_STATE.setName = CURRENT_ROUND_NAME;
+  HOST_STATE.currentQIdx = 0;
+  HOST_STATE.directTeamIdx = 0;
+  HOST_STATE.bouncePointerIdx = 0;
+  HOST_STATE.pouncedThisQ = {};
+  HOST_STATE.history = [];
+  persistHostState(); // before opening: toggleHostConsole() restores from storage
+  if (!HOST_STATE.open) await toggleHostConsole();
+  else renderHostConsole();
+  showToast(`🌙 Finals night opened with ${teams.length} qualified team(s) — scores at zero, good luck!`, "success");
 }
 
 function downloadMeritExport(kind) {

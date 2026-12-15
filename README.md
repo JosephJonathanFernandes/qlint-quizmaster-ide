@@ -57,6 +57,9 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🔁 Round Management Completeness (v1.5):** Move questions up/down in the running order (↑/↓ per row), **clone** a whole round (Prelims Set A → B) in one click, and **undo-delete** questions from a persistent trash stack — a misclick on delete no longer costs a retyped question. Archive items can now be deleted from their cards too.
+- **🌙 Merit → Finals Night Glue (v1.5):** After building a prelims merit list, one button opens a Show-Night session pre-seeded with exactly the qualified teams at zero, ready for the host console/projector.
+- **🎲 Random Archive Draw (v1.5):** One click pulls a random archive question straight into the Linter IDE for a serendipity-driven setting session.
 - **🧪 Pre-Flight Go/No-Go Checklist (v1.4):** One panel that answers "can I run this round tonight?" — question count, cross-spoilers, duplicate answers, near-duplicates, unlinted-question count (default-tier marker), average quality, category skew, hard-closer-for-tiebreaks, and runtime fit, rolled into **READY TO GO LIVE / READY WITH WARNINGS / NOT READY**.
 - **🧾 Run-of-Show Pack (v1.4):** One printable QM desk document (`/api/sets/export/runofshow`) — suggested slot from the runtime estimate, pre-flight checklist, running order with master answer key, a blank paper scoresheet (laptop-dies insurance), and dispute-notes lines.
 - **🔎 Cross-Round Search (v1.4):** "Where did I use Kubrick?" — searches every round's questions and answers from the Archive tab.
@@ -87,7 +90,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`44/44` Passing)
+## Automated Tests (`48/48` Passing)
 
 ```powershell
 pytest -v

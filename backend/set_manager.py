@@ -96,6 +96,23 @@ class QuizSetManager:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS deleted_questions (
+                    trash_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    set_name TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    question_text TEXT NOT NULL,
+                    target_answer TEXT NOT NULL,
+                    category TEXT DEFAULT 'General',
+                    quality_score INTEGER DEFAULT 80,
+                    workability_score INTEGER DEFAULT 80,
+                    difficulty_tier TEXT DEFAULT 'Open Calibrated',
+                    funda_notes TEXT DEFAULT '',
+                    deleted_at TEXT NOT NULL
+                )
+                """
+            )
             cur = conn.execute("SELECT COUNT(*) FROM set_questions")
             if cur.fetchone()[0] == 0:
                 for q in SEED_SET_QUESTIONS:
@@ -240,10 +257,121 @@ class QuizSetManager:
         return {"status": "deleted", "set_name": set_name, "questions_removed": cur_q.rowcount}
 
     def remove_question(self, item_id: int) -> bool:
+        """Delete a question, snapshotting it to the trash stack for undo."""
         with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT * FROM set_questions WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
+                return False
+            d = dict(row)
+            conn.execute(
+                """
+                INSERT INTO deleted_questions
+                (set_name, position, question_text, target_answer, category,
+                 quality_score, workability_score, difficulty_tier, funda_notes, deleted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (d["set_name"], d["position"], d["question_text"], d["target_answer"],
+                 d["category"], d["quality_score"], d["workability_score"],
+                 d["difficulty_tier"], d["funda_notes"], datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
             cur = conn.execute("DELETE FROM set_questions WHERE id = ?", (item_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    def undo_delete_question(self, set_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Restore the most recently deleted question (optionally for one round)."""
+        with self._conn_trash() as conn:
+            conn.row_factory = sqlite3.Row
+            if set_name:
+                row = conn.execute(
+                    "SELECT * FROM deleted_questions WHERE set_name = ? ORDER BY trash_id DESC LIMIT 1",
+                    (set_name,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM deleted_questions ORDER BY trash_id DESC LIMIT 1"
+                ).fetchone()
+            if row is None:
+                return None
+            d = dict(row)
+            conn.execute("DELETE FROM deleted_questions WHERE trash_id = ?", (d["trash_id"],))
+            cur = conn.execute(
+                """
+                INSERT INTO set_questions
+                (set_name, position, question_text, target_answer, category,
+                 quality_score, workability_score, difficulty_tier, funda_notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (d["set_name"], d["position"], d["question_text"], d["target_answer"],
+                 d["category"], d["quality_score"], d["workability_score"],
+                 d["difficulty_tier"], d["funda_notes"]),
+            )
+            restored_id = cur.lastrowid
+            # Renumber the round so positions stay a clean 1..n sequence.
+            rows = conn.execute(
+                "SELECT id FROM set_questions WHERE set_name = ? ORDER BY position ASC, id ASC",
+                (d["set_name"],),
+            ).fetchall()
+            for pos, r in enumerate(rows, start=1):
+                conn.execute("UPDATE set_questions SET position = ? WHERE id = ?", (pos, r[0]))
+            conn.commit()
+        return self._question_by_id(restored_id)
+
+    def _conn_trash(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path)
+
+    def move_question(self, item_id: int, direction: str) -> Dict[str, Any]:
+        """Swap a question with its neighbour (``up`` = earlier, ``down`` = later)."""
+        item = self._question_by_id(item_id)
+        if item is None:
+            return {"status": "not_found", "id": item_id}
+        siblings = self.get_set_questions(item["set_name"])
+        idx = next((i for i, q in enumerate(siblings) if q["id"] == item_id), None)
+        if idx is None:
+            return {"status": "not_found", "id": item_id}
+        swap_idx = idx - 1 if direction == "up" else idx + 1
+        if swap_idx < 0 or swap_idx >= len(siblings):
+            return {"status": "at_boundary", "id": item_id, "set_name": item["set_name"]}
+        a, b = siblings[idx], siblings[swap_idx]
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE set_questions SET position = ? WHERE id = ?", (b["position"], a["id"]))
+            conn.execute("UPDATE set_questions SET position = ? WHERE id = ?", (a["position"], b["id"]))
+            conn.commit()
+        return {
+            "status": "moved",
+            "id": item_id,
+            "set_name": item["set_name"],
+            "new_position": b["position"],
+            "order": [q["target_answer"] for q in self.get_set_questions(item["set_name"])],
+        }
+
+    def clone_set(self, source_name: str, new_name: str) -> Dict[str, Any]:
+        """Copy a round (questions, order, scores) under a new name."""
+        clean_new = (new_name or "").strip()
+        if not clean_new:
+            return {"status": "error", "detail": "New round name is required."}
+        with sqlite3.connect(self.db_path) as conn:
+            if conn.execute(
+                "SELECT 1 FROM quiz_rounds WHERE set_name = ?", (clean_new,)
+            ).fetchone():
+                return {"status": "error", "detail": f"A round named '{clean_new}' already exists."}
+            conn.execute("INSERT INTO quiz_rounds (set_name) VALUES (?)", (clean_new,))
+            cur = conn.execute(
+                """
+                INSERT INTO set_questions
+                (set_name, position, question_text, target_answer, category,
+                 quality_score, workability_score, difficulty_tier, funda_notes)
+                SELECT ?, position, question_text, target_answer, category,
+                       quality_score, workability_score, difficulty_tier, funda_notes
+                FROM set_questions WHERE set_name = ? ORDER BY position ASC, id ASC
+                """,
+                (clean_new, source_name),
+            )
+            copied = cur.rowcount
+            conn.commit()
+        return {"status": "cloned", "source_name": source_name, "set_name": clean_new,
+                "questions_copied": copied}
 
     def update_question_scores(
         self, item_id: int, quality_score: int, workability_score: int, difficulty_tier: str
