@@ -448,6 +448,80 @@ class ShowNightEngine:
 </body>
 </html>"""
 
+    def calibration_report(
+        self, session_id: int, questions: List[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        """Post-show calibration: predicted workability vs actual on-night crack rates.
+
+        ``questions`` are set questions in running order (position = index+1).
+        A question's *actual* crack rate is hits/attempts on the night; its
+        *predicted* rate is the linter's workability score / 100. The biggest
+        gaps in each direction are the setter's lessons for the next set.
+        """
+        session = self.get_session(session_id)
+        if session is None:
+            return None
+        events = session["events"]
+        rows: List[Dict[str, Any]] = []
+        for qi, q in enumerate(questions, start=1):
+            q_events = [e for e in events if int(e["question_pos"]) == qi]
+            attempts = sum(1 for e in q_events if e["action"] in HIT_ACTIONS or e["action"] in POUNCE_ACTIONS)
+            hits = sum(1 for e in q_events if e["action"] in HIT_ACTIONS)
+            predicted = round(float(q.get("workability_score", 0)) / 100.0, 2)
+            actual = round(hits / attempts, 2) if attempts else None
+            rows.append({
+                "position": qi,
+                "target_answer": q.get("target_answer", ""),
+                "category": q.get("category", ""),
+                "predicted_crack_rate": predicted,
+                "attempts": attempts,
+                "hits": hits,
+                "actual_crack_rate": actual,
+                "gap": round(predicted - actual, 2) if actual is not None else None,
+                "verdict": (
+                    "NO DATA (never attempted)"
+                    if actual is None
+                    else "BOMBED (predicted easy, died on stage)" if predicted - actual >= 0.35
+                    else "OVER-HARD LABEL (predicted brutal, cracked anyway)" if actual - predicted >= 0.35
+                    else "WELL CALIBRATED"
+                ),
+            })
+        measured = [r for r in rows if r["actual_crack_rate"] is not None]
+        summary = {
+            "questions_measured": len(measured),
+            "mean_predicted": round(sum(r["predicted_crack_rate"] for r in measured) / len(measured), 2) if measured else None,
+            "mean_actual": round(sum(r["actual_crack_rate"] for r in measured) / len(measured), 2) if measured else None,
+            "biggest_bombs": [r["target_answer"] for r in sorted(measured, key=lambda r: -(r["gap"] or 0))[:3] if (r["gap"] or 0) >= 0.35],
+            "pleasant_surprises": [r["target_answer"] for r in sorted(measured, key=lambda r: (r["gap"] or 0))[:3] if (r["gap"] or 0) <= -0.35],
+        }
+        return {"session_id": session_id, "rows": rows, "summary": summary}
+
+    def calibration_markdown(
+        self, session_id: int, questions: List[Dict[str, Any]]
+    ) -> Optional[str]:
+        report = self.calibration_report(session_id, questions)
+        if report is None:
+            return None
+        s = report["summary"]
+        lines = [
+            f"# Post-Show Calibration Report — Session {session_id}",
+            "",
+            f"- **Questions measured:** {s['questions_measured']}",
+            f"- **Mean predicted crack rate:** {s['mean_predicted']}",
+            f"- **Mean actual crack rate:** {s['mean_actual']}",
+            f"- **Biggest bombs:** {', '.join(s['biggest_bombs']) or '—'}",
+            f"- **Pleasant surprises:** {', '.join(s['pleasant_surprises']) or '—'}",
+            "",
+            "| Q | Answer | Predicted | Attempts | Hits | Actual | Verdict |",
+            "|---:|---|---:|---:|---:|---:|---|",
+        ]
+        for r in report["rows"]:
+            lines.append(
+                f"| {r['position']} | {r['target_answer']} | {r['predicted_crack_rate']} "
+                f"| {r['attempts']} | {r['hits']} | {r['actual_crack_rate'] if r['actual_crack_rate'] is not None else '—'} | {r['verdict']} |"
+            )
+        return "\n".join(lines) + "\n"
+
     def standings_csv(self, session_id: int) -> Optional[str]:
         session = self.get_session(session_id)
         if session is None:

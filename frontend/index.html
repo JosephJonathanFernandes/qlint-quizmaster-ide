@@ -724,6 +724,9 @@
             <a id="link-export-anki" href="/api/sets/export/anki" title="Anki revision deck (import via File > Import in Anki)" class="px-3.5 py-2.5 rounded-xl bg-sky-950/70 hover:bg-sky-900/80 text-sky-200 border border-sky-700/50 text-xs font-bold transition flex items-center gap-1.5">
               <span>🃏</span><span>Anki</span>
             </a>
+            <button onclick="downloadTiebreakerPack()" title="Download the round's hardest questions (lowest workability) as a tiebreaker pack" class="px-3.5 py-2.5 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 text-rose-200 border border-rose-700/50 text-xs font-bold transition flex items-center gap-1.5">
+              <span>⚔</span><span>Tiebreakers</span>
+            </button>
             <label title="Import a spreadsheet CSV (question,answer,category,...) into the active round" class="cursor-pointer px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-1.5">
               <span>⬆</span><span>Import CSV</span>
               <input type="file" accept=".csv,text/csv" onchange="handleSetCsvImport(event)" class="hidden" />

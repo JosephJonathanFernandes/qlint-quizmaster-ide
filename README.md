@@ -57,6 +57,9 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **⚖ Scoring Format Presets (v1.6):** The host console now switches between competitive formats — **Pounce/Bounce +10/−5**, **Direct +10/0**, and **Written Prelims +1/0** — with per-format award buttons synced to the Show-Night engine (delta overrides ride along), persisted across refreshes.
+- **📊 Post-Show Calibration Report (v1.6):** After the night, compare the linter's *predicted* crack rate (workability) against what actually happened per question — flags bombs ("predicted easy, died on stage"), pleasant surprises, and well-calibrated questions, with mean predicted-vs-actual summary. Exportable as Markdown from the host console.
+- **⚔ Tiebreaker Pack (v1.6):** One click downloads the round's hardest questions (lowest workability) as an ordered tiebreaker pack, ready for when finals end level.
 - **🔁 Round Management Completeness (v1.5):** Move questions up/down in the running order (↑/↓ per row), **clone** a whole round (Prelims Set A → B) in one click, and **undo-delete** questions from a persistent trash stack — a misclick on delete no longer costs a retyped question. Archive items can now be deleted from their cards too.
 - **🌙 Merit → Finals Night Glue (v1.5):** After building a prelims merit list, one button opens a Show-Night session pre-seeded with exactly the qualified teams at zero, ready for the host console/projector.
 - **🎲 Random Archive Draw (v1.5):** One click pulls a random archive question straight into the Linter IDE for a serendipity-driven setting session.
@@ -90,7 +93,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`48/48` Passing)
+## Automated Tests (`51/51` Passing)
 
 ```powershell
 pytest -v

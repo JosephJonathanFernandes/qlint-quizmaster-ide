@@ -1813,6 +1813,18 @@ function renderRoundIntegrityHtml(data) {
   return warnings + chips;
 }
 
+async function downloadTiebreakerPack() {
+  const res = await fetch(`/api/sets/tiebreakers?set_name=${encodeURIComponent(CURRENT_ROUND_NAME)}&count=3`);
+  const data = await res.json();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data.markdown || ""], { type: "text/markdown" }));
+  a.download = "tiebreaker-pack.md";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  const names = (data.questions || []).map((q) => q.target_answer).join(", ");
+  showToast(`⚔ Tiebreaker pack: ${names || "no questions"}`, "info");
+}
+
 async function moveSetQuestion(itemId, direction) {
   const res = await fetch(`/api/sets/questions/${itemId}/move`, {
     method: "POST",
@@ -2372,7 +2384,43 @@ let HOST_STATE = {
   timerInterval: null,
   sessionId: null,
   setName: null,
+  format: "pounce",
 };
+
+// Competitive scoring presets for the host console. `action` maps to the
+// backend Show-Night engine (delta always sent explicitly, so Written +1
+// rides on DIRECT_HIT with a delta override).
+const HOST_FORMATS = {
+  pounce: {
+    label: "Pounce/Bounce +10/−5",
+    buttons: [
+      { delta: 10, label: "🔥 +10 Pounce", cls: "bg-emerald-950/70 hover:bg-emerald-800 text-emerald-200 border-emerald-700/40", isPounce: true, action: "POUNCE_HIT", audit: "Pounce Hit" },
+      { delta: -5, label: "🔥 −5 Pounce", cls: "bg-rose-950/70 hover:bg-rose-800 text-rose-200 border-rose-700/40", isPounce: true, action: "POUNCE_MISS", audit: "Pounce Miss" },
+      { delta: 10, label: "✓ +10 Bounce", cls: "bg-indigo-950/70 hover:bg-indigo-700 text-indigo-200 border-indigo-700/40", isPounce: false, action: "BOUNCE_HIT", audit: "Direct/Bounce" },
+    ],
+  },
+  direct: {
+    label: "Direct +10/0",
+    buttons: [
+      { delta: 10, label: "✓ +10 Correct", cls: "bg-emerald-950/70 hover:bg-emerald-800 text-emerald-200 border-emerald-700/40", isPounce: false, action: "DIRECT_HIT", audit: "Correct" },
+      { delta: 0, label: "✗ 0 Miss", cls: "bg-rose-950/70 hover:bg-rose-800 text-rose-200 border-rose-700/40", isPounce: false, action: "MANUAL", audit: "Miss (0)" },
+    ],
+  },
+  written: {
+    label: "Written Prelims +1/0",
+    buttons: [
+      { delta: 1, label: "✓ +1 Correct", cls: "bg-emerald-950/70 hover:bg-emerald-800 text-emerald-200 border-emerald-700/40", isPounce: false, action: "DIRECT_HIT", audit: "Correct" },
+      { delta: 0, label: "✗ 0 Wrong", cls: "bg-rose-950/70 hover:bg-rose-800 text-rose-200 border-rose-700/40", isPounce: false, action: "MANUAL", audit: "Wrong (0)" },
+    ],
+  },
+};
+
+function setHostFormat(fmt) {
+  if (!HOST_FORMATS[fmt]) return;
+  HOST_STATE.format = fmt;
+  showToast(`Scoring format: ${HOST_FORMATS[fmt].label}`, "info");
+  renderHostConsole();
+}
 
 const HOST_STORAGE_KEY = "crucible-host-v1";
 const DRAFT_STORAGE_KEY = "crucible-draft-v1";
@@ -2392,6 +2440,7 @@ function persistHostState() {
         history: HOST_STATE.history,
         sessionId: HOST_STATE.sessionId,
         setName: HOST_STATE.setName,
+        format: HOST_STATE.format,
       })
     );
   } catch (e) {}
@@ -2409,6 +2458,7 @@ function restoreHostState(setName) {
     HOST_STATE.history = saved.history || [];
     HOST_STATE.sessionId = saved.sessionId || null;
     HOST_STATE.setName = setName;
+    if (HOST_FORMATS[saved.format]) HOST_STATE.format = saved.format;
     return true;
   } catch (e) {
     return false;
@@ -2463,9 +2513,9 @@ async function reconcileHostFromServer() {
   }
 }
 
-function syncHostEvent(teamIdx, delta, isPounce) {
+function syncHostEvent(teamIdx, delta, isPounce, actionCode) {
   if (!HOST_STATE.sessionId) return;
-  const action = isPounce ? (delta > 0 ? "POUNCE_HIT" : "POUNCE_MISS") : "BOUNCE_HIT";
+  const action = actionCode || (isPounce ? (delta > 0 ? "POUNCE_HIT" : "POUNCE_MISS") : "BOUNCE_HIT");
   fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/events`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2473,6 +2523,7 @@ function syncHostEvent(teamIdx, delta, isPounce) {
       team_name: HOST_STATE.teams[teamIdx].name,
       question_pos: HOST_STATE.currentQIdx + 1,
       action,
+      delta,
     }),
   }).catch((e) => console.error("Show-Night event sync failed:", e));
 }
@@ -2569,8 +2620,8 @@ async function toggleHostConsole() {
   }
 }
 
-function hostAwardPoints(teamIdx, delta, actionLabel, isPounce = false) {
-  syncHostEvent(teamIdx, delta, isPounce);
+function hostAwardPoints(teamIdx, delta, actionLabel, isPounce = false, actionCode = null) {
+  syncHostEvent(teamIdx, delta, isPounce, actionCode);
   HOST_STATE.teams[teamIdx].score += delta;
   if (isPounce) {
     HOST_STATE.pouncedThisQ[teamIdx] = delta > 0 ? "HIT" : "MISS";
@@ -2705,7 +2756,11 @@ function renderHostConsole() {
         <button onclick="startHostTimer(30)" class="px-2 py-1.5 rounded-lg bg-cyan-950/70 hover:bg-cyan-900 text-[11px] font-semibold text-cyan-200 border border-cyan-700/50">⏱ 30s Pounce</button>
         <button onclick="startHostTimer(15)" class="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 text-[11px] font-semibold text-indigo-200 border border-indigo-700/50">⏱ 15s Bounce</button>
         <button onclick="stopHostTimer()" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700">⏹</button>
+        <select onchange="setHostFormat(this.value)" title="Scoring format preset" class="px-2 py-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-cyan-300 border border-cyan-700/50 focus:outline-none">
+          ${Object.entries(HOST_FORMATS).map(([k, v]) => `<option value="${k}" ${HOST_STATE.format === k ? "selected" : ""}>${v.label}</option>`).join("")}
+        </select>
         <button onclick="hostUndoLast()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 border border-slate-700">↶ Undo</button>
+        <button onclick="window.open(HOST_STATE.sessionId ? '/api/shownight/sessions/' + HOST_STATE.sessionId + '/calibration.md?set_name=' + encodeURIComponent(HOST_STATE.setName || CURRENT_ROUND_NAME) : '#', '_blank')" title="Post-show report: linter-predicted crack rates vs what actually happened on stage" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-violet-300 border border-slate-700">📊 Calibration</button>
         <button onclick="hostAddTeam()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-emerald-300 border border-slate-700">＋ Team</button>
         <button onclick="hostExportStandings()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-cyan-300 border border-slate-700">⬇ Standings</button>
         <button onclick="hostResetNight()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-rose-300 border border-slate-700">↺ Reset Night</button>
@@ -2774,9 +2829,12 @@ function renderHostConsole() {
               }
             </div>
             <div class="grid grid-cols-2 gap-1.5 pt-1">
-              <button onclick="hostAwardPoints(${idx}, 10, 'Pounce Hit', true)" class="py-1 rounded bg-emerald-950/70 hover:bg-emerald-800 text-[10px] font-semibold text-emerald-200 border border-emerald-700/40">🔥 +10 Pounce</button>
-              <button onclick="hostAwardPoints(${idx}, -5, 'Pounce Miss', true)" class="py-1 rounded bg-rose-950/70 hover:bg-rose-800 text-[10px] font-semibold text-rose-200 border border-rose-700/40">🔥 -5 Pounce</button>
-              <button onclick="hostAwardPoints(${idx}, 10, 'Direct/Bounce', false)" class="py-1 rounded bg-indigo-950/70 hover:bg-indigo-700 text-[10px] font-semibold text-indigo-200 border border-indigo-700/40">✓ +10 Bounce</button>
+              ${(HOST_FORMATS[HOST_STATE.format] || HOST_FORMATS.pounce).buttons
+                .map(
+                  (b) =>
+                    `<button onclick="hostAwardPoints(${idx}, ${b.delta}, '${b.audit}', ${b.isPounce}, '${b.action}')" class="py-1 rounded ${b.cls} text-[10px] font-semibold border">${b.label}</button>`
+                )
+                .join("")}
               <button onclick="hostPassBounce()" class="py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300">→ Pass</button>
             </div>
           </div>

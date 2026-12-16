@@ -577,6 +577,35 @@ class QuizSetManager:
             "questions": items,
         }
 
+    def tiebreaker_pack(self, set_name: str, count: int = 3) -> Dict[str, Any]:
+        """The hardest questions in a round (lowest workability), for tiebreaks."""
+        items = self.get_set_questions(set_name)
+        ranked = sorted(items, key=lambda q: (q["workability_score"], -q["quality_score"]))
+        chosen = ranked[: max(1, int(count))]
+        lines = [
+            f"# Tiebreaker Pack — {set_name}",
+            "",
+            "Hardest questions first (lowest linted workability). Ask in order until the tie breaks.",
+            "",
+        ]
+        for i, q in enumerate(chosen, start=1):
+            lines.append(f"{i}. **{q['target_answer']}** ({q['category']}, workability {q['workability_score']}/100)")
+            lines.append(f"   > {q['question_text']}")
+            if q.get("funda_notes"):
+                lines.append(f"   *Funda:* {q['funda_notes']}")
+            lines.append("")
+        return {
+            "set_name": set_name,
+            "count": len(chosen),
+            "questions": [
+                {"position": q["position"], "target_answer": q["target_answer"],
+                 "category": q["category"], "workability_score": q["workability_score"],
+                 "question_text": q["question_text"]}
+                for q in chosen
+            ],
+            "markdown": "\n".join(lines),
+        }
+
     def search_all_rounds(self, query: str) -> List[Dict[str, Any]]:
         """Find every round question whose text or answer matches ``query`` (case-insensitive)."""
         needle = (query or "").strip().lower()

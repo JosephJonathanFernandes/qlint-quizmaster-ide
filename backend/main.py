@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.5.0",
+    version="1.6.0",
 )
 
 app.add_middleware(
@@ -771,6 +771,26 @@ async def set_show_timer(session_id: int, payload: ShowNightTimerPayload) -> Dic
 async def close_show_night(session_id: int) -> Dict[str, Any]:
     session = show_night.close_session(session_id)
     return session or {"status": "not_found", "id": session_id}
+
+
+@app.get("/api/shownight/sessions/{session_id}/calibration.md")
+async def export_show_calibration(session_id: int, set_name: str = "KQA Open Finals — Round 1"):
+    """Post-show report: linter-predicted crack rates vs what actually happened on stage."""
+    questions = set_manager.get_set_questions(set_name)
+    md = show_night.calibration_markdown(session_id, questions)
+    if md is None:
+        return Response(content="not_found", status_code=404)
+    return Response(
+        content=md,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="show-{session_id}-calibration.md"'},
+    )
+
+
+@app.get("/api/sets/tiebreakers")
+async def get_tiebreaker_pack(set_name: str = "KQA Open Finals — Round 1", count: int = 3) -> Dict[str, Any]:
+    """Hardest questions in a round as a ready tiebreaker pack (JSON + markdown)."""
+    return set_manager.tiebreaker_pack(set_name, count)
 
 
 @app.get("/api/shownight/sessions/{session_id}/standings.csv")
