@@ -208,6 +208,14 @@ class ShowNightEngine:
             conn.commit()
         return self.get_session(session_id)
 
+    def delete_session(self, session_id: int) -> bool:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM show_events WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM show_teams WHERE session_id = ?", (session_id,))
+            cur = conn.execute("DELETE FROM show_sessions WHERE id = ?", (session_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
     def close_session(self, session_id: int) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:
             conn.execute(

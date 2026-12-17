@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.6.0",
+    version="1.7.0",
 )
 
 app.add_middleware(
@@ -435,8 +435,17 @@ async def get_quiz_set(set_name: str = "KQA Open Finals — Round 1") -> Dict[st
 
 @app.post("/api/sets/questions")
 async def add_to_quiz_set(payload: Dict[str, Any]) -> Dict[str, Any]:
-    created = set_manager.add_question_to_set(payload)
+    try:
+        created = set_manager.add_question_to_set(payload)
+    except ValueError as exc:
+        return {"status": "error", "detail": str(exc)}
     return {"status": "added", **created}
+
+
+@app.delete("/api/shownight/sessions/{session_id}")
+async def delete_show_night(session_id: int) -> Dict[str, Any]:
+    ok = show_night.delete_session(session_id)
+    return {"status": "deleted" if ok else "not_found", "id": session_id}
 
 
 @app.delete("/api/sets/questions/{item_id}")

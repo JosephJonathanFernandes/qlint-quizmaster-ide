@@ -2406,6 +2406,12 @@ const HOST_FORMATS = {
       { delta: 0, label: "✗ 0 Miss", cls: "bg-rose-950/70 hover:bg-rose-800 text-rose-200 border-rose-700/40", isPounce: false, action: "MANUAL", audit: "Miss (0)" },
     ],
   },
+  listit: {
+    label: "List-It Bidding",
+    buttons: [
+      { delta: 0, label: "📜 Bid & Score", cls: "bg-amber-950/70 hover:bg-amber-800 text-amber-200 border-amber-700/40", isPounce: false, action: "MANUAL", audit: "List-It", custom: "listit" },
+    ],
+  },
   written: {
     label: "Written Prelims +1/0",
     buttons: [
@@ -2513,7 +2519,24 @@ async function reconcileHostFromServer() {
   }
 }
 
-function syncHostEvent(teamIdx, delta, isPounce, actionCode) {
+function hostListItScore(teamIdx) {
+  const teamName = HOST_STATE.teams[teamIdx].name;
+  const bidRaw = window.prompt(`${teamName}: how many items did they BID to name?`);
+  if (bidRaw === null) return;
+  const namedRaw = window.prompt(`${teamName} bid ${bidRaw}. How many did they actually NAME correctly?`);
+  if (namedRaw === null) return;
+  const bid = parseInt(bidRaw, 10);
+  const named = parseInt(namedRaw, 10);
+  if (!Number.isFinite(bid) || !Number.isFinite(named) || bid < 0 || named < 0) {
+    showToast("Bid and named counts must be non-negative numbers.", "error");
+    return;
+  }
+  // House rule: meet the bid and score every item named; fall short and score 0.
+  const delta = named >= bid ? named : 0;
+  hostAwardPoints(teamIdx, delta, `List-It bid ${bid} → ${named} named`, false, "MANUAL", `bid ${bid}, named ${named}`);
+}
+
+function syncHostEvent(teamIdx, delta, isPounce, actionCode, note) {
   if (!HOST_STATE.sessionId) return;
   const action = actionCode || (isPounce ? (delta > 0 ? "POUNCE_HIT" : "POUNCE_MISS") : "BOUNCE_HIT");
   fetch(`/api/shownight/sessions/${HOST_STATE.sessionId}/events`, {
@@ -2524,6 +2547,7 @@ function syncHostEvent(teamIdx, delta, isPounce, actionCode) {
       question_pos: HOST_STATE.currentQIdx + 1,
       action,
       delta,
+      note: note || "",
     }),
   }).catch((e) => console.error("Show-Night event sync failed:", e));
 }
@@ -2595,6 +2619,76 @@ function stopHostTimer() {
   if (el) el.textContent = "0s";
 }
 
+let PAST_NIGHTS_OPEN = false;
+
+async function togglePastNights() {
+  const panel = document.getElementById("past-nights-panel");
+  if (!panel) return;
+  PAST_NIGHTS_OPEN = !PAST_NIGHTS_OPEN;
+  panel.classList.toggle("hidden", !PAST_NIGHTS_OPEN);
+  if (PAST_NIGHTS_OPEN) await renderPastNights(panel);
+}
+
+async function renderPastNights(panel) {
+  const res = await fetch("/api/shownight/sessions");
+  const data = await res.json();
+  const sessions = data.sessions || [];
+  panel.innerHTML = `
+    <div class="text-xs font-mono-code font-bold uppercase text-slate-300 mb-3">🗂 Past Nights — saved Show-Night sessions</div>
+    ${
+      sessions.length
+        ? sessions
+            .map(
+              (s) => `
+        <div class="flex flex-wrap items-center gap-2 py-2 border-b border-slate-800 last:border-0 text-xs">
+          <span class="font-bold text-slate-100">${escapeHtml(s.title)}</span>
+          <span class="font-mono-code text-slate-500">${escapeHtml(s.set_name)} · ${s.status} · ${escapeHtml(s.created_at || "")}</span>
+          <span class="ml-auto flex gap-1.5">
+            <button onclick="viewPastNight(${s.id})" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 border border-slate-700">Standings</button>
+            <a href="/api/shownight/sessions/${s.id}/standings.csv" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 border border-slate-700">CSV</a>
+            <a href="/api/shownight/sessions/${s.id}/results.md" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-violet-300 border border-slate-700">Results</a>
+            <a href="/api/shownight/projector?session_id=${s.id}" target="_blank" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-indigo-300 border border-slate-700">📺 Board</a>
+            <button onclick="deletePastNight(${s.id})" class="px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900 text-[11px] text-rose-300 border border-rose-700/50">🗑</button>
+          </span>
+        </div>
+        <div id="past-night-detail-${s.id}"></div>`
+            )
+            .join("")
+        : `<div class="text-xs text-slate-400">No saved nights yet — open the Host Scoreboard to start one.</div>`
+    }`;
+}
+
+async function viewPastNight(sessionId) {
+  const slot = document.getElementById(`past-night-detail-${sessionId}`);
+  if (!slot) return;
+  const res = await fetch(`/api/shownight/sessions/${sessionId}`);
+  const s = await res.json();
+  const rows = (s.standings || [])
+    .map(
+      (r) =>
+        `<div class="flex justify-between py-1 border-b border-slate-800/70 text-xs"><span><strong class="font-mono-code text-slate-400 mr-1.5">#${r.rank}</strong>${escapeHtml(r.team_name)}</span><span class="font-mono-code text-emerald-300">${r.score}</span></div>`
+    )
+    .join("");
+  const stats = (s.question_stats || []).filter((q) => q.cracked).length;
+  slot.innerHTML = `<div class="mt-2 mb-3 p-3 rounded-xl bg-slate-900/90 border border-slate-800">
+    <div class="text-[11px] text-slate-400 mb-1.5">${(s.events || []).length} scoring events · ${stats} question(s) cracked at least once</div>
+    ${rows || '<div class="text-xs text-slate-500">No scores recorded.</div>'}
+  </div>`;
+}
+
+async function deletePastNight(sessionId) {
+  if (!window.confirm("Delete this saved night (scores, events, roster)? This cannot be undone.")) return;
+  const res = await fetch(`/api/shownight/sessions/${sessionId}`, { method: "DELETE" });
+  const data = await res.json();
+  if (data.status === "deleted") {
+    showToast("Past night deleted.", "success");
+    if (HOST_STATE.sessionId === sessionId) HOST_STATE.sessionId = null;
+    await renderPastNights(document.getElementById("past-nights-panel"));
+  } else {
+    showToast("Session not found.", "error");
+  }
+}
+
 async function toggleHostConsole() {
   const panel = document.getElementById("host-console-panel");
   const btn = document.getElementById("btn-toggle-host-console");
@@ -2620,8 +2714,8 @@ async function toggleHostConsole() {
   }
 }
 
-function hostAwardPoints(teamIdx, delta, actionLabel, isPounce = false, actionCode = null) {
-  syncHostEvent(teamIdx, delta, isPounce, actionCode);
+function hostAwardPoints(teamIdx, delta, actionLabel, isPounce = false, actionCode = null, note = "") {
+  syncHostEvent(teamIdx, delta, isPounce, actionCode, note);
   HOST_STATE.teams[teamIdx].score += delta;
   if (isPounce) {
     HOST_STATE.pouncedThisQ[teamIdx] = delta > 0 ? "HIT" : "MISS";
@@ -2830,9 +2924,10 @@ function renderHostConsole() {
             </div>
             <div class="grid grid-cols-2 gap-1.5 pt-1">
               ${(HOST_FORMATS[HOST_STATE.format] || HOST_FORMATS.pounce).buttons
-                .map(
-                  (b) =>
-                    `<button onclick="hostAwardPoints(${idx}, ${b.delta}, '${b.audit}', ${b.isPounce}, '${b.action}')" class="py-1 rounded ${b.cls} text-[10px] font-semibold border">${b.label}</button>`
+                .map((b) =>
+                  b.custom === "listit"
+                    ? `<button onclick="hostListItScore(${idx})" class="py-1 rounded ${b.cls} text-[10px] font-semibold border">${b.label}</button>`
+                    : `<button onclick="hostAwardPoints(${idx}, ${b.delta}, '${b.audit}', ${b.isPounce}, '${b.action}')" class="py-1 rounded ${b.cls} text-[10px] font-semibold border">${b.label}</button>`
                 )
                 .join("")}
               <button onclick="hostPassBounce()" class="py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300">→ Pass</button>

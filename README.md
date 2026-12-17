@@ -57,6 +57,10 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **📜 Live List-It Bidding (v1.7):** A fourth host-console format — per team, prompt the bid and the number actually named; house rule (meet the bid → score every item named, fall short → 0) is recorded as a MANUAL event with the bid/named counts in the audit note, so disputed List-It scores are reconstructable after the show.
+- **🗂 Past Nights Browser (v1.7):** Every saved Show-Night session is now browsable after the fact — standings preview, crack counts, and one-click CSV / Results / Projector Board exports per night, plus session deletion with cascade cleanup.
+- **⏱ Deck Stage Timer (v1.7):** The exported projector deck gained a big countdown overlay: press **T** for a 30-second stage timer (urgent flash under 5s), without leaving the slide flow.
+- **🛡 Input Validation (v1.7):** Round questions can no longer be added with a blank prompt or answer (manager-level guard, API returns a clean error).
 - **⚖ Scoring Format Presets (v1.6):** The host console now switches between competitive formats — **Pounce/Bounce +10/−5**, **Direct +10/0**, and **Written Prelims +1/0** — with per-format award buttons synced to the Show-Night engine (delta overrides ride along), persisted across refreshes.
 - **📊 Post-Show Calibration Report (v1.6):** After the night, compare the linter's *predicted* crack rate (workability) against what actually happened per question — flags bombs ("predicted easy, died on stage"), pleasant surprises, and well-calibrated questions, with mean predicted-vs-actual summary. Exportable as Markdown from the host console.
 - **⚔ Tiebreaker Pack (v1.6):** One click downloads the round's hardest questions (lowest workability) as an ordered tiebreaker pack, ready for when finals end level.
@@ -93,7 +97,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`51/51` Passing)
+## Automated Tests (`55/55` Passing)
 
 ```powershell
 pytest -v

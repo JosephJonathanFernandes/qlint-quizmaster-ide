@@ -174,6 +174,8 @@ class QuizSetManager:
         return result
 
     def add_question_to_set(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not str(payload.get("question_text", "")).strip() or not str(payload.get("target_answer", "")).strip():
+            raise ValueError("A round question needs both question text and a target answer.")
         set_name = payload.get("set_name") or "KQA Open Finals — Round 1"
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("INSERT OR IGNORE INTO quiz_rounds (set_name) VALUES (?)", (set_name,))
@@ -814,6 +816,9 @@ class QuizSetManager:
     .footer {{ display: flex; justify-content: space-between; align-items: center; color: #64748b; font-size: 13px; font-family: monospace; }}
     button {{ background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }}
     button:hover {{ background: #334155; }}
+    #timer-overlay {{ display: none; position: fixed; top: 18px; right: 24px; z-index: 50; font-family: ui-monospace, monospace; font-size: 44px; font-weight: 800; color: #67e8f9; background: rgba(8,145,178,.16); border: 2px solid #0891b2; border-radius: 16px; padding: 6px 22px; }}
+    #timer-overlay.urgent {{ color: #fda4af; background: rgba(225,29,72,.22); border-color: #e11d48; }}
+    #timer-hint {{ color: #475569; font-size: 13px; margin-left: 10px; }}
   </style>
 </head>
 <body>
@@ -821,9 +826,10 @@ class QuizSetManager:
     <span id="slide-tag">CRUCIBLE // STAGE DECK</span>
     <span id="slide-counter">1 / {len(slides_data)}</span>
   </div>
+  <div id="timer-overlay">0:30</div>
   <div class="slide-body" id="slide-content"></div>
   <div class="footer">
-    <span>Use ← / → Arrow Keys or Spacebar to advance slides</span>
+    <span>Use ← / → Arrow Keys or Spacebar to advance slides<span id="timer-hint">· Press T for a 30s stage countdown</span></span>
     <div>
       <button onclick="prev()">← Prev</button>
       <button onclick="next()">Next →</button>
@@ -851,9 +857,28 @@ class QuizSetManager:
     }}
     function next() {{ if (idx < SLIDES.length - 1) {{ idx++; render(); }} }}
     function prev() {{ if (idx > 0) {{ idx--; render(); }} }}
+    let timerInt = null;
+    function startStageTimer(seconds) {{
+      const el = document.getElementById('timer-overlay');
+      let remain = seconds;
+      el.style.display = 'block';
+      el.classList.remove('urgent');
+      const render = () => {{
+        el.textContent = remain > 0 ? Math.floor(remain / 60) + ':' + String(remain % 60).padStart(2, '0') : "TIME'S UP";
+        el.classList.toggle('urgent', remain <= 5);
+      }};
+      render();
+      if (timerInt) clearInterval(timerInt);
+      timerInt = setInterval(() => {{
+        remain -= 1;
+        if (remain < 0) {{ clearInterval(timerInt); timerInt = null; remain = 0; }}
+        render();
+      }}, 1000);
+    }}
     window.addEventListener('keydown', (e) => {{
       if (e.key === 'ArrowRight' || e.key === ' ') {{ e.preventDefault(); next(); }}
       if (e.key === 'ArrowLeft') {{ e.preventDefault(); prev(); }}
+      if (e.key === 't' || e.key === 'T') {{ startStageTimer(30); }}
     }});
     render();
   </script>

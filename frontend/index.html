@@ -737,6 +737,9 @@
             <button onclick="toggleHostConsole()" id="btn-toggle-host-console" class="px-3.5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-xs font-bold transition flex items-center gap-1.5">
               <span>🏆</span><span>Host Scoreboard</span>
             </button>
+            <button onclick="togglePastNights()" title="Browse saved Show-Night sessions: standings, exports, projector, calibration" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-1.5">
+              <span>🗂</span><span>Past Nights</span>
+            </button>
             <a id="link-export-runofshow" href="/api/sets/export/runofshow" target="_blank" title="Printable QM desk pack: pre-flight checklist, running order + master key, blank scoresheet" class="px-3.5 py-2.5 rounded-xl bg-teal-950/70 hover:bg-teal-900/80 text-teal-200 border border-teal-700/50 text-xs font-bold transition flex items-center gap-1.5">
               <span>🧪</span><span>Run-of-Show Pack ↗</span>
             </a>
@@ -821,6 +824,9 @@
 
         <!-- LIVE POUNCE / BOUNCE HOST SCOREBOARD CONSOLE -->
         <div id="host-console-panel" class="hidden mt-5 p-5 rounded-2xl bg-slate-950/90 border border-amber-500/40 animate-fade-in"></div>
+
+        <!-- PAST NIGHTS BROWSER -->
+        <div id="past-nights-panel" class="hidden mt-5 p-5 rounded-2xl bg-slate-950/90 border border-slate-700 animate-fade-in"></div>
 
         <div id="set-builder-container" class="mt-5"></div>
       </div>
