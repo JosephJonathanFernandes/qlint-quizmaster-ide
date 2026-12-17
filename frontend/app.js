@@ -1961,8 +1961,44 @@ async function renameCurrentRound() {
   }
 }
 
+async function bulkCreateRoundFromArchive() {
+  const name = window.prompt("New round name (seeded from the archive):", "Fresh Prelims Set");
+  if (!name || !name.trim()) return;
+  const countRaw = window.prompt("How many archive questions to draw?", "12");
+  if (countRaw === null) return;
+  const limit = parseInt(countRaw, 10);
+  if (!Number.isFinite(limit) || limit < 1) {
+    showToast("Enter a positive question count.", "error");
+    return;
+  }
+  const res = await fetch("/api/sets/bulk-from-archive", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      set_name: name.trim(),
+      category: "",
+      limit,
+      seed: Math.floor(Math.random() * 1e9),
+    }),
+  });
+  const data = await res.json();
+  if (data.status === "created") {
+    CURRENT_ROUND_NAME = data.set_name;
+    showToast(`Created "${data.set_name}" with ${data.added_count} questions from the archive.`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Bulk round creation failed.", "error");
+  }
+}
+
 async function deleteCurrentRound() {
-  if (!window.confirm(`Delete round "${CURRENT_ROUND_NAME}" and all its questions? This cannot be undone.`)) return;
+  const typed = window.prompt(
+    `Delete round "${CURRENT_ROUND_NAME}" and all its questions?\n\nThis cannot be undone. Type the round name to confirm:`
+  );
+  if (typed === null || typed.trim() !== CURRENT_ROUND_NAME) {
+    showToast("Deletion cancelled — name did not match.", "warning");
+    return;
+  }
   const res = await fetch(`/api/sets/round?set_name=${encodeURIComponent(CURRENT_ROUND_NAME)}`, {
     method: "DELETE",
   });

@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.8.0",
+    version="1.9.0",
 )
 
 app.add_middleware(
@@ -256,9 +256,11 @@ async def export_full_workspace() -> Dict[str, Any]:
         show_night.get_session(s["id"]) for s in show_night.list_sessions()
     ]
     return {
-        "format": "crucible-qlint-workspace-v1",
+        "format": "crucible-qlint-workspace-v2",
+        "exported_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(timespec="seconds"),
         "archive_count": len(archive_items),
         "rounds_count": len(rounds_detail),
+        "sessions_count": len(sessions_detail),
         "archive": archive_items,
         "rounds": rounds_detail,
         "shownight_sessions": sessions_detail,
@@ -267,7 +269,7 @@ async def export_full_workspace() -> Dict[str, Any]:
 
 @app.post("/api/workspace/import")
 async def import_full_workspace(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Restore/merge archive questions and quiz rounds from a crucible-qlint-workspace-v1 JSON bundle."""
+    """Restore/merge archive questions and quiz rounds from a crucible workspace JSON bundle (v1 or v2)."""
     imported_archive = 0
     imported_rounds = 0
     imported_round_qs = 0
@@ -411,6 +413,74 @@ async def bulk_import_archive(payload: Dict[str, Any]) -> Dict[str, Any]:
         year=int(payload.get("year", 2025)),
         category=str(payload.get("category", "General")),
     )
+
+
+class BulkRoundPayload(BaseModel):
+    set_name: str
+    archive_ids: list = []
+    category: str = ""
+    limit: int = 12
+    seed: Optional[int] = None
+
+
+@app.post("/api/sets/bulk-from-archive")
+async def bulk_create_round_from_archive(payload: BulkRoundPayload) -> Dict[str, Any]:
+    """Create a brand-new round seeded from archive questions (seeded shuffle, deduped).
+
+    This is the correct way to build a round from scratch from the question
+    bank: answers are never duplicated within the new round. (The runofshow
+    tiebreaker preview uses /api/sets/tiebreakers instead.)
+    """
+    import random as _random
+
+    candidates = archive_engine.list_questions(category=payload.category)
+    if payload.archive_ids:
+        wanted = {str(i) for i in payload.archive_ids}
+        candidates = [c for c in candidates if str(c["id"]) in wanted]
+    if payload.seed is not None:
+        _random.Random(payload.seed).shuffle(candidates)
+    # Backfill: keep scanning the shuffled pool until `limit` unique questions
+    # (or the pool runs dry) so a duplicate inside the first N never shortens
+    # the round — the loop below enforces uniqueness.
+    candidates = candidates
+
+    create_result = set_manager.create_round(payload.set_name)
+    if create_result.get("status") == "error":
+        return {"status": "error", "detail": create_result.get("detail", "Could not create round.")}
+    added: List[str] = []
+    skipped: List[Dict[str, Any]] = []
+    seen_answers: set = set()
+    seen_texts: set = set()
+    limit = max(0, int(payload.limit))
+    for cand in candidates:
+        if len(added) >= limit:
+            break
+        text = (cand.get("question_excerpt") or "").strip()
+        answer = (cand.get("target_answer") or "").strip()
+        if not text or not answer:
+            skipped.append({"id": cand.get("id"), "reason": "empty question/answer in archive"})
+            continue
+        if answer.lower() in seen_answers or text.lower() in seen_texts:
+            skipped.append({"id": cand.get("id"), "reason": "duplicate within this draw"})
+            continue
+        set_manager.add_question_to_set({
+            "set_name": payload.set_name,
+            "question_text": text,
+            "target_answer": answer,
+            "category": cand.get("category", "General"),
+            "funda_notes": cand.get("canonical_funda", ""),
+        })
+        seen_answers.add(answer.lower())
+        seen_texts.add(text.lower())
+        added.append(answer)
+    return {
+        "status": "created",
+        "set_name": payload.set_name,
+        "seed": payload.seed,
+        "added_count": len(added),
+        "added_answers": added,
+        "skipped": skipped,
+    }
 
 
 @app.post("/api/benchmark/run")

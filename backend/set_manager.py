@@ -747,6 +747,12 @@ class QuizSetManager:
             f"<li><strong>{html.escape(c['status'])}:</strong> {html.escape(c['label'])} — {html.escape(c['detail'])}</li>"
             for c in preflight["checks"]
         )
+        tb_pack = self.tiebreaker_pack(set_name, count=3)
+        tb_rows = "".join(
+            f"<tr><td>{i}</td><td><strong>{html.escape(q['target_answer'])}</strong></td>"
+            f"<td>{html.escape(q['question_text'])}</td><td>{q['workability_score']}/100</td></tr>"
+            for i, q in enumerate(tb_pack["questions"], start=1)
+        ) or '<tr><td colspan="4">No questions in this round yet.</td></tr>'
         return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8" />
 <title>{safe_title} — Run of Show Pack</title>
@@ -777,7 +783,11 @@ class QuizSetManager:
   <h2>3 · Blank Scoresheet (paper backup if the laptop dies)</h2>
   <table><tr><th>Team</th>{score_header}<th>Total</th></tr>{score_rows}</table>
 
-  <h2>4 · Tie-Break &amp; Dispute Notes</h2>
+  <h2>4 · Tiebreaker Pack (hardest questions, in order)</h2>
+  <p style="font-size:12px;color:#475569">Ask in order until the tie breaks.</p>
+  <table><tr><th>#</th><th>Answer</th><th>Question</th><th>Workability</th></tr>{tb_rows}</table>
+
+  <h2>5 · Tie-Break &amp; Dispute Notes</h2>
   <p style="font-size:12px;color:#475569">Record contested answers, QM rulings, and tie-break outcomes here during the show.</p>
   <div class="notes-line"></div><div class="notes-line"></div><div class="notes-line"></div><div class="notes-line"></div>
 </div>

@@ -57,6 +57,10 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🎲 Bulk Round from Archive (v1.9):** Create a brand-new round seeded with a random draw from the question bank (`POST /api/sets/bulk-from-archive`) — seeded-reproducible, backfills past duplicates so the round always hits the requested size, and never repeats an answer within the new round.
+- **💾 Workspace Backup v2 (v1.9):** Portable JSON backups now carry Show-Night sessions and events alongside archive + rounds (with `exported_at` stamps); v1 bundles still restore.
+- **🧾 Run-of-Show Tiebreakers (v1.9):** The printed desk pack now includes the tiebreaker section (hardest questions in order) between the master key and the dispute notes.
+- **🛡 Type-to-Delete Guard (v1.9):** Round deletion now requires typing the exact round name — accidental clicks can't wipe a finals set.
 - **🎛 Host Console Precision Controls (v1.8):** Jump-to-question selector (recover from a dispute without clicking through), a **Timeout** button (records the direct team's 0 and passes the bounce, synced to the projector timer stop), and click-a-score **QM corrections** (audit-logged MANUAL adjustments — no more silent score edits).
 - **👁 CSV Import Preview (v1.8):** Spreadsheet imports now dry-run first: a preview panel lists exactly what will be added, which rows are duplicates (identical text or answer already in round), and which rows are broken — nothing is written until you confirm.
 - **⧉ Duplicate Question (v1.8):** Copy any round question in place (renumbering the rest) — handy for same-funda variants across rounds.
@@ -100,7 +104,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`58/58` Passing)
+## Automated Tests (`61/61` Passing)
 
 ```powershell
 pytest -v

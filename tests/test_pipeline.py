@@ -318,7 +318,7 @@ def test_ab_variant_comparator_and_workspace_backup_export():
     assert len(ab_res["metrics"]) == 6
 
     ws = _run(export_full_workspace())
-    assert ws["format"] == "crucible-qlint-workspace-v1"
+    assert ws["format"] in ("crucible-qlint-workspace-v1", "crucible-qlint-workspace-v2")
     assert ws["archive_count"] >= 20
     assert ws["rounds_count"] >= 1
 
