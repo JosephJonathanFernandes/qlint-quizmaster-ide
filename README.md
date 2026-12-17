@@ -57,6 +57,9 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🎛 Host Console Precision Controls (v1.8):** Jump-to-question selector (recover from a dispute without clicking through), a **Timeout** button (records the direct team's 0 and passes the bounce, synced to the projector timer stop), and click-a-score **QM corrections** (audit-logged MANUAL adjustments — no more silent score edits).
+- **👁 CSV Import Preview (v1.8):** Spreadsheet imports now dry-run first: a preview panel lists exactly what will be added, which rows are duplicates (identical text or answer already in round), and which rows are broken — nothing is written until you confirm.
+- **⧉ Duplicate Question (v1.8):** Copy any round question in place (renumbering the rest) — handy for same-funda variants across rounds.
 - **📜 Live List-It Bidding (v1.7):** A fourth host-console format — per team, prompt the bid and the number actually named; house rule (meet the bid → score every item named, fall short → 0) is recorded as a MANUAL event with the bid/named counts in the audit note, so disputed List-It scores are reconstructable after the show.
 - **🗂 Past Nights Browser (v1.7):** Every saved Show-Night session is now browsable after the fact — standings preview, crack counts, and one-click CSV / Results / Projector Board exports per night, plus session deletion with cascade cleanup.
 - **⏱ Deck Stage Timer (v1.7):** The exported projector deck gained a big countdown overlay: press **T** for a 30-second stage timer (urgent flash under 5s), without leaving the slide flow.
@@ -97,7 +100,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`55/55` Passing)
+## Automated Tests (`58/58` Passing)
 
 ```powershell
 pytest -v

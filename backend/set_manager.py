@@ -389,6 +389,34 @@ class QuizSetManager:
             )
             conn.commit()
 
+    def duplicate_question(self, item_id: int, insert_after: bool = True) -> Optional[Dict[str, Any]]:
+        """Copy a round question in place (“Question (copy)”), renumbering the rest."""
+        item = self._question_by_id(item_id)
+        if item is None:
+            return None
+        siblings = self.get_set_questions(item["set_name"])
+        idx = next(i for i, q in enumerate(siblings) if q["id"] == item_id)
+        new_pos = idx + 2 if insert_after else idx + 1
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE set_questions SET position = position + 1 WHERE set_name = ? AND position >= ?",
+                (item["set_name"], new_pos),
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO set_questions
+                (set_name, position, question_text, target_answer, category,
+                 quality_score, workability_score, difficulty_tier, funda_notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (item["set_name"], new_pos, item["question_text"], item["target_answer"],
+                 item["category"], item["quality_score"], item["workability_score"],
+                 item["difficulty_tier"], item["funda_notes"]),
+            )
+            new_id = cur.lastrowid
+            conn.commit()
+        return self._question_by_id(new_id)
+
     def reorder_set(
         self, set_name: str, strategy: str = "random", seed: Optional[int] = None
     ) -> Dict[str, Any]:

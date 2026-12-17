@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.7.0",
+    version="1.8.0",
 )
 
 app.add_middleware(
@@ -552,6 +552,48 @@ async def build_prelims_merit(payload: MeritPaperPayload) -> Dict[str, Any]:
     merit["csv"] = merit_list_csv(merit)
     merit["markdown"] = merit_list_markdown(merit, title=payload.title)
     return merit
+
+
+class DuplicateQuestionPayload(BaseModel):
+    insert_after: bool = True
+
+
+@app.post("/api/sets/questions/{item_id}/duplicate")
+async def duplicate_set_question(item_id: int, payload: DuplicateQuestionPayload) -> Dict[str, Any]:
+    """Copy a round question in place (“Question (copy)”), renumbering the rest."""
+    created = set_manager.duplicate_question(item_id, payload.insert_after)
+    if created is None:
+        return {"status": "not_found", "id": item_id}
+    return {"status": "duplicated", "item": created}
+
+
+@app.post("/api/sets/import/csv/preview")
+async def preview_set_csv_import(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Dry-run a CSV import: what would land, what is duplicate, which rows are broken."""
+    set_name = str(payload.get("set_name", "")).strip() or "KQA Open Finals — Round 1"
+    valid, errors = parse_set_csv(str(payload.get("csv_text", "")))
+    existing = set_manager.get_set_questions(set_name)
+    existing_texts = {q["question_text"].strip().lower() for q in existing}
+    existing_answers = {q["target_answer"].strip().lower() for q in existing}
+    will_add, duplicates = [], []
+    seen_texts: set = set()
+    for item in valid:
+        text_key = item["question_text"].strip().lower()
+        if text_key in existing_texts or text_key in seen_texts:
+            duplicates.append({"question_text": item["question_text"], "reason": "identical question already in round"})
+        elif item["target_answer"].strip().lower() in existing_answers:
+            duplicates.append({"question_text": item["question_text"], "reason": f"answer '{item['target_answer']}' already in round"})
+        else:
+            will_add.append(item)
+        seen_texts.add(text_key)
+    return {
+        "set_name": set_name,
+        "would_add_count": len(will_add),
+        "would_add": will_add,
+        "duplicates": duplicates,
+        "duplicate_count": len(duplicates),
+        "errors": errors,
+    }
 
 
 class MoveQuestionPayload(BaseModel):

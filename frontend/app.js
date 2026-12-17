@@ -1825,6 +1825,21 @@ async function downloadTiebreakerPack() {
   showToast(`⚔ Tiebreaker pack: ${names || "no questions"}`, "info");
 }
 
+async function duplicateSetQuestion(itemId) {
+  const res = await fetch(`/api/sets/questions/${itemId}/duplicate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ insert_after: true }),
+  });
+  const data = await res.json();
+  if (data.status === "duplicated") {
+    showToast(`Duplicated "${data.item.target_answer}" in the running order.`, "success");
+    await loadRoundSet();
+  } else {
+    showToast(data.detail || "Duplicate failed.", "error");
+  }
+}
+
 async function moveSetQuestion(itemId, direction) {
   const res = await fetch(`/api/sets/questions/${itemId}/move`, {
     method: "POST",
@@ -2123,6 +2138,7 @@ async function loadRoundSet() {
             )}, ${JSON.stringify(
           q.target_answer
         )})' class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[11px] text-slate-200 transition">Edit in IDE</button>
+            <button onclick="duplicateSetQuestion(${q.id})" title="Duplicate this question right after itself (e.g. a variant for a later round)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition">⧉</button>
             <button onclick="moveSetQuestion(${q.id}, 'up')" title="Move earlier in running order" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition">↑</button>
             <button onclick="moveSetQuestion(${q.id}, 'down')" title="Move later in running order" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition">↓</button>
             <button onclick='editSetQuestion(${q.id}, ${JSON.stringify(
@@ -2743,6 +2759,38 @@ function hostPassBounce() {
   renderHostConsole();
 }
 
+function hostJumpToQuestion(targetIdx) {
+  if (!Number.isFinite(targetIdx) || targetIdx < 0 || targetIdx >= HOST_STATE.questions.length) return;
+  HOST_STATE.currentQIdx = targetIdx;
+  HOST_STATE.answerRevealed = false;
+  HOST_STATE.pouncedThisQ = {};
+  HOST_STATE.directTeamIdx = targetIdx % HOST_STATE.teams.length;
+  HOST_STATE.bouncePointerIdx = HOST_STATE.directTeamIdx;
+  stopHostTimer();
+  renderHostConsole();
+}
+
+function hostTimeoutDirectTeam() {
+  const idx = HOST_STATE.directTeamIdx;
+  stopHostTimer();
+  hostAwardPoints(idx, 0, "Timeout (0)", false, "MANUAL", "direct timeout");
+  showToast(`⌛ ${HOST_STATE.teams[idx].name} timed out — bounce passes on.`, "warning");
+}
+
+function hostCorrectScore(teamIdx) {
+  const team = HOST_STATE.teams[teamIdx];
+  const raw = window.prompt(
+    `Correct ${team.name}'s score (currently ${team.score}). Enter the adjustment (+/- points), audit-logged as a QM correction:`
+  );
+  if (raw === null) return;
+  const delta = parseInt(raw, 10);
+  if (!Number.isFinite(delta) || delta === 0) {
+    showToast("Enter a non-zero integer adjustment.", "error");
+    return;
+  }
+  hostAwardPoints(teamIdx, delta, "QM correction", false, "MANUAL", "qm correction");
+}
+
 function hostNextQuestion(dir) {
   const next = HOST_STATE.currentQIdx + dir;
   if (next < 0 || next >= HOST_STATE.questions.length) return;
@@ -2861,6 +2909,11 @@ function renderHostConsole() {
         <button onclick="window.open(HOST_STATE.sessionId ? '/api/shownight/projector?session_id=' + HOST_STATE.sessionId : '/api/shownight/projector', '_blank')" title="Audience-safe standings board for the projector (scores only, auto-refreshing)" class="px-2.5 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 text-[11px] font-semibold text-indigo-200 border border-indigo-700/50">📺 Projector Board</button>
         <button onclick="hostNextQuestion(-1)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 border border-slate-700">← Prev Q</button>
         <button onclick="hostNextQuestion(1)" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-bold text-white">Next Q &amp; Rotate Direct →</button>
+        <select onchange="hostJumpToQuestion(parseInt(this.value, 10))" title="Jump to any question (e.g. after a dispute)" class="px-2 py-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-slate-200 border border-slate-700 focus:outline-none">
+          <option value="">⤵ Jump to Q…</option>
+          ${(HOST_STATE.questions || []).map((_, i) => `<option value="${i}" ${i === HOST_STATE.currentQIdx ? "selected" : ""}>Q${i + 1}</option>`).join("")}
+        </select>
+        <button onclick="hostTimeoutDirectTeam()" title="Direct team ran out of time: record a miss and pass the bounce on" class="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-[11px] font-semibold text-rose-200 border border-rose-700/50">⌛ Timeout</button>
       </div>
     </div>
 
@@ -2904,9 +2957,9 @@ function renderHostConsole() {
               <input value="${escapeHtml(
                 t.name
               )}" onchange="hostRenameTeam(${idx}, this.value)" class="bg-transparent text-xs font-bold text-white w-28 focus:outline-none border-b border-transparent focus:border-indigo-400" />
-              <span class="text-lg font-extrabold font-mono-code ${
+              <button onclick="hostCorrectScore(${idx})" title="QM correction: audit-logged score adjustment" class="text-lg font-extrabold font-mono-code ${
                 t.score >= 0 ? "text-emerald-400" : "text-rose-400"
-              }">${t.score}</span>
+              } hover:underline">${t.score}</button>
             </div>
             <div class="flex items-center justify-between text-[10px] font-mono-code">
               ${
@@ -3936,27 +3989,62 @@ async function exportFullWorkspaceJson() {
   }
 }
 
+let PENDING_CSV_IMPORT = null;
+
+async function commitPendingCsvImport() {
+  if (!PENDING_CSV_IMPORT) return;
+  const res = await fetch("/api/sets/import/csv", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, csv_text: PENDING_CSV_IMPORT }),
+  });
+  const data = await res.json();
+  PENDING_CSV_IMPORT = null;
+  const out = document.getElementById("csv-import-preview");
+  if (out) out.innerHTML = "";
+  showToast(`CSV import: ${data.imported} added, ${data.skipped_duplicates || 0} duplicate(s) skipped.`, "success");
+  await loadRoundSet();
+}
+
 function handleSetCsvImport(event) {
   const file = event.target?.files?.[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = async () => {
     try {
-      const res = await fetch("/api/sets/import/csv", {
+      const csvText = reader.result;
+      const res = await fetch("/api/sets/import/csv/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, csv_text: reader.result }),
+        body: JSON.stringify({ set_name: CURRENT_ROUND_NAME, csv_text: csvText }),
       });
-      const data = await res.json();
-      const errCount = (data.errors || []).length;
-      showToast(
-        `CSV import: ${data.imported} added, ${data.skipped_duplicates || 0} duplicate(s) skipped${errCount ? `, ${errCount} bad row(s) (see console)` : ""}.`,
-        data.imported ? "success" : "warning"
-      );
-      if (errCount) console.warn("CSV import row errors:", data.errors);
-      await loadRoundSet();
+      const preview = await res.json();
+      PENDING_CSV_IMPORT = csvText;
+      const out = document.getElementById("csv-import-preview");
+      const addRows = (preview.would_add || [])
+        .map((q) => `<div class="text-[11px] text-slate-300">＋ <strong class="text-emerald-300">${escapeHtml(q.target_answer)}</strong> — ${escapeHtml(q.question_text.slice(0, 90))}${q.question_text.length > 90 ? "…" : ""}</div>`)
+        .join("");
+      const dupRows = (preview.duplicates || [])
+        .map((d) => `<div class="text-[11px] text-amber-300">♻️ ${escapeHtml(d.question_text.slice(0, 70))} — ${escapeHtml(d.reason)}</div>`)
+        .join("");
+      const errRows = (preview.errors || [])
+        .map((e) => `<div class="text-[11px] text-rose-300">⛔ Row ${e.row}: ${escapeHtml(e.error)}</div>`)
+        .join("");
+      if (out) {
+        out.innerHTML = `
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-700 mt-4">
+            <div class="text-xs font-bold text-slate-100 mb-1.5">👁 Import preview — ${file.name}</div>
+            <div class="text-[11px] text-slate-400 mb-2">${preview.would_add_count} to add · ${preview.duplicate_count} duplicate(s) · ${(preview.errors || []).length} bad row(s). Nothing is written until you confirm.</div>
+            <div class="flex flex-col gap-1 max-h-44 overflow-y-auto mb-3">${addRows}${dupRows}${errRows}</div>
+            <div class="flex gap-2">
+              <button onclick="commitPendingCsvImport()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white">Import ${preview.would_add_count} question(s)</button>
+              <button onclick="document.getElementById('csv-import-preview').innerHTML=''; PENDING_CSV_IMPORT=null;" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 border border-slate-700">Cancel</button>
+            </div>
+          </div>`;
+      }
+      showToast(`CSV preview: ${preview.would_add_count} to add, ${preview.duplicate_count} duplicate(s), ${(preview.errors || []).length} bad row(s).`, "info");
     } catch (e) {
-      showToast("CSV import failed.", "error");
+      showToast("CSV preview failed.", "error");
     }
   };
   reader.readAsText(file);
