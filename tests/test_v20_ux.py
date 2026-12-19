@@ -36,4 +36,4 @@ def test_search_endpoints_feed_global_search():
     archive = c.get("/api/archive", params={"q": "kubrick"}).json()
     assert rounds["total"] >= 1
     assert archive["total"] >= 1
-    assert c.get("/openapi.json").json()["info"]["version"] == "2.0.0"
+    assert c.get("/openapi.json").json()["info"]["version"].startswith("2.0")

@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="2.0.0",
+    version="2.0.1",
 )
 
 app.add_middleware(
@@ -801,6 +801,10 @@ class ShowNightRenamePayload(BaseModel):
     new_name: str
 
 
+class ShowNightAddTeamPayload(BaseModel):
+    new_name: str
+
+
 @app.post("/api/shownight/sessions")
 async def create_show_night(payload: ShowNightCreatePayload) -> Dict[str, Any]:
     """Open a persistent live session for the host console (roster + zeroed scores)."""
@@ -864,7 +868,7 @@ async def undo_show_event(session_id: int) -> Dict[str, Any]:
 
 
 @app.post("/api/shownight/sessions/{session_id}/teams")
-async def add_show_team(session_id: int, payload: ShowNightRenamePayload) -> Dict[str, Any]:
+async def add_show_team(session_id: int, payload: ShowNightAddTeamPayload) -> Dict[str, Any]:
     session = show_night.add_team(session_id, payload.new_name)
     return session or {"status": "not_found", "id": session_id}
 
