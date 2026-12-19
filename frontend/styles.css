@@ -186,3 +186,56 @@ body {
   border: 1px solid rgba(99, 102, 241, 0.3);
   box-shadow: 0 20px 50px -15px rgba(0, 0, 0, 0.85);
 }
+
+/* ============================================================================
+   v2.0 LIGHT THEME (opt-in via html.light) — re-skins the design-system
+   surfaces; Tailwind slate utilities stay dark-on-light readable because the
+   page canvas + cards flip to light while text utilities remain slate-100..
+   slate-300 on slate-950 panels. For legibility we flip the base text colors
+   on body-level surfaces and keep input panels dark (they read as "console").
+   ============================================================================ */
+html.light {
+  --bg-canvas: #f4f6fb;
+  --bg-surface: #ffffff;
+  --border-hairline: rgba(15, 23, 42, 0.10);
+}
+html.light body {
+  background-color: #f4f6fb;
+  background-image:
+    radial-gradient(at 12% 8%, rgba(99, 102, 241, 0.10) 0px, transparent 45%),
+    radial-gradient(at 88% 12%, rgba(6, 182, 212, 0.08) 0px, transparent 45%);
+  color: #0f172a;
+}
+html.light .glass-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 245, 249, 0.94) 100%);
+  border-color: rgba(15, 23, 42, 0.10);
+  box-shadow: 0 14px 32px -14px rgba(15, 23, 42, 0.18), inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
+  color: #0f172a;
+}
+html.light .glass-card:hover { border-color: rgba(99, 102, 241, 0.45); }
+html.light .glass-card-interactive {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 245, 249, 0.9) 100%);
+  color: #0f172a;
+}
+html.light ::-webkit-scrollbar-track { background: #e2e8f0; }
+html.light ::-webkit-scrollbar-thumb { background: #94a3b8; }
+html.light .kbd-tag { background: #e2e8f0; color: #334155; border-color: rgba(15, 23, 42, 0.2); }
+
+/* ============================================================================
+   v2.0 SIDEBAR NAVIGATION — collapsible icon rail on wide screens
+   ============================================================================ */
+#sidebar {
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+#sidebar .side-label { transition: opacity 0.15s ease; white-space: nowrap; }
+#sidebar.collapsed .side-label { opacity: 0; width: 0; overflow: hidden; }
+#sidebar.collapsed .side-btn { justify-content: center; }
+@media (max-width: 1023px) {
+  #sidebar { display: none !important; }
+}
+
+/* Focus visibility (a11y) */
+:focus-visible {
+  outline: 2px solid var(--accent-indigo);
+  outline-offset: 2px;
+}

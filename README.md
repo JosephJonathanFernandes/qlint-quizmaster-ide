@@ -1,4 +1,4 @@
-# CRUCIBLE // Q-Lint — Competitive Quizmaster Diagnostic IDE
+# CRUCIBLE // Q-Lint — Competitive Quizmaster Diagnostic IDE (v2.0)
 
 [![Crucible Q-Lint CI](https://github.com/JosephJonathanFernandes/qlint-quizmaster-ide/actions/workflows/ci.yml/badge.svg)](https://github.com/JosephJonathanFernandes/qlint-quizmaster-ide/actions/workflows/ci.yml)
 
@@ -57,6 +57,7 @@ flowchart LR
 - **⇄ Scoreboard Reconciliation (v1.2):** On open, the host console reconciles against the server Show-Night session and adopts server scores/history when the server is ahead (cleared storage, second device, restored backup).
 - **✏️ In-Place Set Editing (v1.3):** Fix a typoed question or answer in a round with the **✏️ Edit** button (no more delete + re-add), **rename** rounds, and **delete** rounds (last round protected) — all backed by PATCH/rename/delete endpoints with conflict checks.
 - **📺 Projector Standings Board (v1.3):** An audience-safe, scores-only live board at `/api/shownight/projector` — big-type ranks/scores, leader highlight, latest-event ticker, 3-second auto-refresh, zero host controls exposed. Launch it from the Host Console.
+- **🎨 v2.0 UX Pass:** (a) **Dark/light theme toggle** — persisted, applied before first paint, flips the design-system surfaces (☀ button or `Ctrl+.`); (b) **collapsible sidebar navigation** — an icon rail mirroring all seven tabs on wide screens, persisted collapsed/expanded, active state synced with the top nav; (c) **global search** (`/` key) — debounced search across every round *and* the archive in one modal, results jump straight into the Round Builder or Linter; (d) **keyboard shortcuts help** (`?` key) listing every binding; (e) visible focus outlines for accessibility. All four also added to the `Ctrl+K` command palette.
 - **🎲 Bulk Round from Archive (v1.9):** Create a brand-new round seeded with a random draw from the question bank (`POST /api/sets/bulk-from-archive`) — seeded-reproducible, backfills past duplicates so the round always hits the requested size, and never repeats an answer within the new round.
 - **💾 Workspace Backup v2 (v1.9):** Portable JSON backups now carry Show-Night sessions and events alongside archive + rounds (with `exported_at` stamps); v1 bundles still restore.
 - **🧾 Run-of-Show Tiebreakers (v1.9):** The printed desk pack now includes the tiebreaker section (hardest questions in order) between the master key and the dispute notes.
@@ -104,7 +105,7 @@ Open **http://127.0.0.1:8000** (or **/docs** for Interactive FastAPI OpenAPI Swa
 
 ---
 
-## Automated Tests (`61/61` Passing)
+## Automated Tests (`63/63` Passing)
 
 ```powershell
 pytest -v

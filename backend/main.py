@@ -57,7 +57,7 @@ app = FastAPI(
         "Dual-Engine (Groq LPU + Google Gemini) & 9-API Federated Truth-Finding Quality Control "
         "Workbench for Competitive Quiz Setters."
     ),
-    version="1.9.0",
+    version="2.0.0",
 )
 
 app.add_middleware(

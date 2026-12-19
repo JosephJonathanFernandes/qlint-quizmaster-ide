@@ -99,6 +99,8 @@ function restoreDraftAutosave() {
 }
 
 async function initApp() {
+  syncThemeButtons();
+  restoreSidebar();
   setupKeyboardShortcuts();
   setupDraftAutosave();
   await Promise.all([refreshConfigStatus(), loadPresets(), loadArchiveList()]);
@@ -111,39 +113,169 @@ async function initApp() {
   }
 }
 
+const THEME_STORAGE_KEY = "crucible-theme";
+const SIDEBAR_STORAGE_KEY = "crucible-sidebar";
+
+function syncThemeButtons() {
+  const light = document.documentElement.classList.contains("light");
+  const icon = light ? "🌙" : "☀️";
+  ["btn-theme-toggle", "side-theme-icon"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = icon;
+  });
+}
+
+function toggleTheme() {
+  const light = document.documentElement.classList.toggle("light");
+  try { localStorage.setItem(THEME_STORAGE_KEY, light ? "light" : "dark"); } catch (e) {}
+  syncThemeButtons();
+  showToast(light ? "☀️ Light theme" : "🌙 Dark theme", "info");
+}
+
+function toggleSidebar() {
+  const sb = document.getElementById("sidebar");
+  if (!sb) return;
+  const collapsed = sb.classList.toggle("collapsed");
+  sb.classList.toggle("w-52", !collapsed);
+  sb.classList.toggle("w-16", collapsed);
+  try { localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "collapsed" : "open"); } catch (e) {}
+}
+
+function restoreSidebar() {
+  try {
+    if (localStorage.getItem(SIDEBAR_STORAGE_KEY) === "collapsed") {
+      const sb = document.getElementById("sidebar");
+      if (sb) { sb.classList.add("collapsed"); sb.classList.remove("w-52"); sb.classList.add("w-16"); }
+    }
+  } catch (e) {}
+}
+
+function openShortcutsModal() {
+  const m = document.getElementById("shortcuts-modal");
+  if (m) m.classList.remove("hidden");
+}
+function closeShortcutsModal() {
+  const m = document.getElementById("shortcuts-modal");
+  if (m) m.classList.add("hidden");
+}
+
+let GLOBAL_SEARCH_DEBOUNCE = null;
+function openGlobalSearch() {
+  const m = document.getElementById("global-search-modal");
+  const inp = document.getElementById("global-search-input");
+  if (!m) return;
+  m.classList.remove("hidden");
+  if (inp) { inp.value = ""; setTimeout(() => inp.focus(), 30); }
+  document.getElementById("global-search-results").innerHTML =
+    '<div class="p-4 text-center text-xs text-slate-500">Type at least 2 characters…</div>';
+}
+function closeGlobalSearch() {
+  const m = document.getElementById("global-search-modal");
+  if (m) m.classList.add("hidden");
+}
+
+async function runGlobalSearch(q) {
+  const out = document.getElementById("global-search-results");
+  if (!out) return;
+  q = (q || "").trim();
+  if (q.length < 2) {
+    out.innerHTML = '<div class="p-4 text-center text-xs text-slate-500">Type at least 2 characters…</div>';
+    return;
+  }
+  out.innerHTML = '<div class="p-4 text-center text-xs text-slate-500">Searching…</div>';
+  try {
+    const [roundsRes, archiveRes] = await Promise.all([
+      fetch(`/api/sets/search?q=${encodeURIComponent(q)}`),
+      fetch(`/api/archive?q=${encodeURIComponent(q)}`),
+    ]);
+    const rounds = await roundsRes.json();
+    const archive = await archiveRes.json();
+    const roundHits = (rounds.hits || []).slice(0, 6);
+    const archHits = (archive.items || []).slice(0, 6);
+    const roundHtml = roundHits.length
+      ? `<div class="px-3 pt-2 text-[10px] font-mono-code font-bold uppercase text-cyan-300">Rounds (${rounds.total})</div>` +
+        roundHits.map((h) => `
+          <button onclick="closeGlobalSearch(); switchTab('setbuilder');" class="w-full text-left px-3 py-2 rounded-xl hover:bg-cyan-600/15 border border-transparent hover:border-cyan-500/30 text-xs">
+            <span class="font-mono-code text-cyan-300">${escapeHtml(h.set_name)}</span>
+            <span class="text-slate-500">Q${h.position} · ${escapeHtml(h.category)}</span>
+            <span class="block text-slate-200">Ans: <strong class="text-emerald-300">${escapeHtml(h.target_answer)}</strong></span>
+            <span class="block text-slate-400 italic">"${escapeHtml(h.question_excerpt)}"</span>
+          </button>`).join("")
+      : "";
+    const archHtml = archHits.length
+      ? `<div class="px-3 pt-2 text-[10px] font-mono-code font-bold uppercase text-purple-300">Archive (${archive.total})</div>` +
+        archHits.map((it) => `
+          <button onclick='closeGlobalSearch(); loadConnectIntoLinter(${JSON.stringify(it.question_excerpt)}, ${JSON.stringify(it.target_answer)})' class="w-full text-left px-3 py-2 rounded-xl hover:bg-purple-600/15 border border-transparent hover:border-purple-500/30 text-xs">
+            <span class="font-mono-code text-purple-300">${escapeHtml(it.id)}</span>
+            <span class="text-slate-500">${escapeHtml(it.tournament)} (${it.year})</span>
+            <span class="block text-slate-200">Ans: <strong class="text-emerald-300">${escapeHtml(it.target_answer)}</strong></span>
+            <span class="block text-slate-400 italic">"${escapeHtml(it.question_excerpt)}"</span>
+          </button>`).join("")
+      : "";
+    out.innerHTML = roundHtml + archHtml ||
+      `<div class="p-4 text-center text-xs text-slate-500">No matches for "${escapeHtml(q)}".</div>`;
+  } catch (e) {
+    out.innerHTML = '<div class="p-4 text-center text-xs text-rose-300">Search failed — is the backend up?</div>';
+  }
+}
+
 function setupKeyboardShortcuts() {
   window.addEventListener("keydown", (e) => {
+    const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") ||
+      document.activeElement?.isContentEditable;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommandPalette();
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       runDiagnosticLinter();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+      e.preventDefault();
+      toggleTheme();
     } else if (e.key === "Escape") {
       closeSettingsModal();
       closeSlidePreviewModal();
       closeCommandPalette();
       closeABCompareModal();
+      closeShortcutsModal();
+      closeGlobalSearch();
+    } else if (!inField && e.key === "/") {
+      e.preventDefault();
+      openGlobalSearch();
+    } else if (!inField && e.key === "?") {
+      e.preventDefault();
+      openShortcutsModal();
     }
   });
+
+  const gsInput = document.getElementById("global-search-input");
+  if (gsInput) {
+    gsInput.addEventListener("input", () => {
+      clearTimeout(GLOBAL_SEARCH_DEBOUNCE);
+      GLOBAL_SEARCH_DEBOUNCE = setTimeout(() => runGlobalSearch(gsInput.value), 300);
+    });
+  }
 }
 
 function switchTab(tabName) {
   const tabs = ["linter", "miner", "playtest", "connect", "setbuilder", "archive", "benchmark"];
+  const ACTIVE = "bg-indigo-600 text-white shadow";
+  const IDLE = "text-slate-400 hover:text-white";
   tabs.forEach((t) => {
     const sec = document.getElementById(`tab-${t}`);
     const btn = document.getElementById(`tab-btn-${t}`);
-    if (!sec || !btn) return;
+    const sideBtn = document.getElementById(`side-btn-${t}`);
+    if (!sec) return;
     if (t === tabName) {
       sec.classList.remove("hidden");
       sec.classList.add("flex");
-      btn.className =
-        "tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-indigo-600 text-white shadow flex items-center gap-1.5";
+      if (btn) btn.className = `tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${ACTIVE} flex items-center gap-1.5`;
+      if (sideBtn) sideBtn.className = `side-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${ACTIVE}`;
     } else {
       sec.classList.add("hidden");
       sec.classList.remove("flex");
-      btn.className =
-        "tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-white flex items-center gap-1.5";
+      if (btn) btn.className = `tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${IDLE} flex items-center gap-1.5`;
+      if (sideBtn) sideBtn.className = `side-btn flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${IDLE}`;
     }
   });
   if (tabName === "playtest") {
@@ -3841,6 +3973,10 @@ const COMMAND_REGISTRY = [
   { label: "🗄 Open Angle-Indexed SQLite Archive & Bulk Importer", cat: "Tab", fn: () => switchTab("archive") },
   { label: "📊 Open CSE Evaluation Benchmark & LaTeX Exporter", cat: "Tab", fn: () => switchTab("benchmark") },
   { label: "⚙ Configure Groq & Gemini API Keys / Live Ping Test", cat: "Settings", fn: () => openSettingsModal() },
+  { label: "🔎 Global Search — rounds & archive", cat: "Search", fn: () => openGlobalSearch() },
+  { label: "⌨ Keyboard Shortcuts", cat: "Help", fn: () => openShortcutsModal() },
+  { label: "☀ Toggle Dark / Light Theme", cat: "UX", fn: () => toggleTheme() },
+  { label: "⤢ Collapse / Expand Sidebar", cat: "UX", fn: () => toggleSidebar() },
 ];
 
 function openCommandPalette() {
